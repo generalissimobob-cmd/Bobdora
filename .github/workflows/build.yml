@@ -3,6 +3,8 @@ on:
   push:
     branches: [morpheus-deals]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,3 +21,15 @@ jobs:
         with:
           name: morpheus-deals-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish APK (release + apk-out branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Morpheus-Deals.apk
+          gh release create "build-${{ github.run_number }}" Morpheus-Deals.apk \
+            --title "Morpheus Deals test build ${{ github.run_number }}" \
+            --notes "Tap Morpheus-Deals.apk to download and install." --target "${{ github.sha }}"
+          mkdir /tmp/out && cp Morpheus-Deals.apk /tmp/out/ && cd /tmp/out
+          git init -q && git checkout -q -b apk-out && git add .
+          git -c user.name=ci -c user.email=ci@local commit -qm "APK build ${{ github.run_number }}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" apk-out
