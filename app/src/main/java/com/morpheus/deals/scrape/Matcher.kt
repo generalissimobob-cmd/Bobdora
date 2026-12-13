@@ -49,12 +49,9 @@ object Matcher {
         }
     }
 
-    private val sizeRx = Regex("""(?i)\bsize\s*(\d{1,2}|newborn|nb)\b(?!\s*-)""")
-
     fun mentionsVariant(title: String, variant: String): Boolean {
-        val want = sizeRx.find(variant)?.groupValues?.get(1)?.lowercase()
-        if (want != null) return sizeRx.findAll(title).any { it.groupValues[1].lowercase() == want }
-        return title.contains(variant, ignoreCase = true)
+        val want = Sizes.key(variant) ?: return false
+        return Sizes.all(title).contains(want) || (Sizes.first(variant) == null && title.contains(variant, ignoreCase = true))
     }
 
     /** 0.0 (different thing) .. 1.0 (same thing). */
@@ -83,7 +80,7 @@ object Matcher {
 
         // Diaper sizes: must be the same size; a multi-size page is only a "maybe".
         if (variant != null) {
-            val otherSize = sizeRx.findAll(candidate).any() && !mentionsVariant(candidate, variant)
+            val otherSize = Sizes.all(candidate).isNotEmpty() && !mentionsVariant(candidate, variant)
             if (otherSize) return 0.0
             if (!mentionsVariant(candidate, variant)) score = minOf(score, 0.6)
         }

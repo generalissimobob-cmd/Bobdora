@@ -27,7 +27,13 @@ data class PageResult(
     val metas: Map<String, String> = emptyMap(),
     val links: List<Pair<String, String>> = emptyList(),
     val error: String? = null,
-)
+    /** Size buttons/options found on the page, e.g. ["Size 3", "Size 4", "Size 5"]. */
+    val sizes: List<String> = emptyList(),
+    /** What happened when we tried to pick a size: "clicked:…", "select", "none", or null if not asked. */
+    val selectResult: String? = null,
+) {
+    val sizeSelected: Boolean get() = selectResult?.startsWith("clicked") == true || selectResult == "select"
+}
 
 /**
  * Loads a page in a hidden WebView (a real Chrome engine) so the store's own scripts run,
@@ -36,10 +42,13 @@ data class PageResult(
  */
 class PageLoader(private val context: Context) {
 
-    suspend fun load(url: String, settleMs: Long = 6000, timeoutMs: Long = 60_000): PageResult =
+    /**
+     * @param select a size to pick on the page first ("Size 5"), exactly like tapping it yourself.
+     */
+    suspend fun load(url: String, settleMs: Long = 6000, timeoutMs: Long = 75_000, select: String? = null): PageResult =
         try {
             withContext(Dispatchers.Main) {
-                withTimeout(timeoutMs) { loadInner(url, settleMs) }
+                withTimeout(timeoutMs) { loadInner(url, settleMs, select) }
             }
         } catch (e: TimeoutCancellationException) {
             PageResult(url, error = "Page took too long to load")
@@ -48,7 +57,7 @@ class PageLoader(private val context: Context) {
         }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun loadInner(url: String, settleMs: Long): PageResult =
+    private suspend fun loadInner(url: String, settleMs: Long, select: String?): PageResult =
         suspendCancellableCoroutine { cont ->
             val handler = Handler(Looper.getMainLooper())
             val wv = WebView(context.applicationContext)
@@ -65,9 +74,31 @@ class PageLoader(private val context: Context) {
                 if (cont.isActive) cont.resume(result)
             }
 
+            var selectResult: String? = null
+            fun grabNow() {
+                if (finished) return
+                wv.evaluateJavascript(GRAB_JS) { raw -> finish(parse(url, raw).copy(selectResult = selectResult)) }
+            }
+            fun trySelect(allowOpen: Boolean) {
+                val key = com.morpheus.deals.scrape.Sizes.key(select) ?: return grabNow()
+                wv.evaluateJavascript(selectJs(key, allowOpen)) { raw ->
+                    if (finished) return@evaluateJavascript
+                    val r = runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull() ?: "none"
+                    selectResult = r
+                    when {
+                        // Opened a size dropdown: give it a moment, then pick from the list.
+                        r == "opened" && allowOpen -> handler.postDelayed({ trySelect(false) }, 1400)
+                        // Picked it: wait for the price to update.
+                        r.startsWith("clicked") || r == "select" -> handler.postDelayed({ grabNow() }, 3800)
+                        else -> grabNow()
+                    }
+                }
+            }
+            var started = false
             val grabber = Runnable {
-                if (finished) return@Runnable
-                wv.evaluateJavascript(GRAB_JS) { raw -> finish(parse(url, raw)) }
+                if (finished || started) return@Runnable
+                started = true
+                if (select != null) trySelect(true) else grabNow()
             }
             grab = grabber
 
@@ -110,6 +141,7 @@ class PageLoader(private val context: Context) {
                     links += pair.optString(0) to pair.optString(1)
                 }
             }
+            val sizes = o.optJSONArray("sizes")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
             PageResult(
                 url = o.optString("url", url),
                 title = o.optString("title"),
@@ -118,6 +150,7 @@ class PageLoader(private val context: Context) {
                 metas = metas,
                 links = links,
                 error = blockedReason(o.optString("title"), o.optString("text")),
+                sizes = sizes,
             )
         } catch (e: Exception) {
             PageResult(url, error = "Couldn't read page: ${e.message}")
@@ -135,6 +168,72 @@ class PageLoader(private val context: Context) {
     }
 
     companion object {
+        /**
+         * Finds and taps the size on the page: a "Size 5" button/radio/option, an aria-label,
+         * a <select>, or a "5" button inside a "Size" group. Can open a size dropdown first.
+         */
+        fun selectJs(key: String, allowOpen: Boolean): String {
+            val want = key.replace("'", "")
+            return """
+(function(want, allowOpen){
+  try {
+    var rx = want === 'newborn' ? /^\s*size\s*(newborn|nb)\b/i : new RegExp('^\\s*size\\s*' + want + '(?!\\d)', 'i');
+    function txt(el){ return ((el.innerText || el.textContent || el.value || '') + '').trim(); }
+    function visible(el){ var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+    function tap(el){ try { el.scrollIntoView({block:'center'}); } catch(e){} el.click(); return 'clicked:' + (txt(el) || el.getAttribute('aria-label') || '').slice(0, 30); }
+    var interactive = [].slice.call(document.querySelectorAll('button,[role=radio],[role=option],[role=tab],label,a,input[type=radio]'));
+    for (var i = 0; i < interactive.length; i++) {
+      var el = interactive[i];
+      var t = txt(el), a = el.getAttribute('aria-label') || '';
+      if ((t.length <= 40 && rx.test(t)) || rx.test(a)) { if (visible(el) || el.tagName === 'INPUT') return tap(el); }
+    }
+    var generic = [].slice.call(document.querySelectorAll('span,div,li,p'));
+    for (var j = 0; j < generic.length && j < 8000; j++) {
+      var g = generic[j];
+      if (g.children.length > 2) continue;
+      var gt = txt(g);
+      if (gt.length <= 30 && rx.test(gt) && visible(g)) {
+        var target = g.closest('button,[role=radio],[role=option],label,a,li') || g;
+        return tap(target);
+      }
+    }
+    var sels = document.querySelectorAll('select');
+    for (var s = 0; s < sels.length; s++) {
+      var opts = sels[s].options;
+      for (var o = 0; o < opts.length; o++) {
+        if (rx.test(opts[o].text)) {
+          sels[s].value = opts[o].value;
+          sels[s].dispatchEvent(new Event('input', {bubbles:true}));
+          sels[s].dispatchEvent(new Event('change', {bubbles:true}));
+          return 'select';
+        }
+      }
+    }
+    var labels = [].slice.call(document.querySelectorAll('span,div,label,legend,h2,h3,h4,p'));
+    for (var k = 0; k < labels.length && k < 8000; k++) {
+      var lt = txt(labels[k]);
+      if (!/^size\b/i.test(lt) || lt.length > 30) continue;
+      var box = labels[k];
+      for (var up = 0; up < 4 && box; up++, box = box.parentElement) {
+        var btns = box.querySelectorAll('button,[role=radio],[role=option],label');
+        for (var b = 0; b < btns.length; b++) {
+          if (txt(btns[b]) === want && visible(btns[b])) return tap(btns[b]);
+        }
+      }
+    }
+    if (allowOpen) {
+      var openers = [].slice.call(document.querySelectorAll('[role=combobox],button[aria-haspopup],[aria-haspopup=listbox]'));
+      for (var q = 0; q < openers.length; q++) {
+        var ot = (txt(openers[q]) + ' ' + (openers[q].getAttribute('aria-label') || '')).toLowerCase();
+        if (ot.indexOf('size') >= 0 && visible(openers[q])) { openers[q].click(); return 'opened'; }
+      }
+    }
+    return 'none';
+  } catch (e) { return 'error:' + e; }
+})('$want', $allowOpen)
+"""
+        }
+
         fun userAgent(context: Context): String =
             WebSettings.getDefaultUserAgent(context).replace("; wv", "")
 
@@ -165,7 +264,19 @@ class PageLoader(private val context: Context) {
       return [a.href, ((a.innerText || a.getAttribute('aria-label') || a.title || '') + '').trim().slice(0, 240)];
     });
     var text = ((document.body && document.body.innerText) || '').slice(0, 120000);
-    return JSON.stringify({url: location.href, title: document.title, text: text, ld: ld, metas: metas, links: links});
+    var sizes = [], seen = {};
+    var all = document.querySelectorAll('button,[role=radio],[role=option],option,label,li,a,span,input');
+    for (var i = 0; i < all.length && i < 6000; i++) {
+      var el = all[i];
+      var t = ((el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '') + '').trim();
+      if (t.length > 40) continue;
+      var m = t.match(/^size\s*(\d{1,2}|newborn|nb)\b/i);
+      if (m && !/^size\s*\d+\s*[-–]\s*\d/i.test(t)) {
+        var k = m[1].toLowerCase(); if (k === 'nb') k = 'newborn';
+        if (!seen[k]) { seen[k] = 1; sizes.push('Size ' + (k === 'newborn' ? 'Newborn' : k)); }
+      }
+    }
+    return JSON.stringify({url: location.href, title: document.title, text: text, ld: ld, metas: metas, links: links, sizes: sizes});
   } catch (e) { return JSON.stringify({error: String(e)}); }
 })()
 """

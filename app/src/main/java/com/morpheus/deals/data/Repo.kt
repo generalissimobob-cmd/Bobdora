@@ -26,18 +26,40 @@ object Repo {
         migrate()
     }
 
-    private const val SEED_VERSION = 2
+    private const val SEED_VERSION = 3
 
-    /** One-time setup: Napoleon/Defiance locations and the starter items (Huggies 4 & 5, Coke, Mountain Dew). */
     private fun migrate() {
-        if (state.value.settings.seedVersion >= SEED_VERSION) return
-        update { s ->
-            val starters = starterItems().filter { st -> s.items.none { it.name.equals(st.name, ignoreCase = true) } }
-            s.copy(
-                locations = defaultLocations(),
-                items = s.items.map { it.copy(products = it.products.map { p -> p.copy(locationId = null) }) } + starters,
-                settings = s.settings.copy(seedVersion = SEED_VERSION),
-            )
+        val v = state.value.settings.seedVersion
+        if (v >= SEED_VERSION) return
+        update { s0 ->
+            var s = s0
+            // v2: Napoleon/Defiance locations and the starter items (Huggies 4 & 5, Coke, Mountain Dew).
+            if (v < 2) {
+                val starters = starterItems().filter { st -> s.items.none { it.name.equals(st.name, ignoreCase = true) } }
+                s = s.copy(
+                    locations = defaultLocations(),
+                    items = s.items.map { it.copy(products = it.products.map { p -> p.copy(locationId = null) }) } + starters,
+                )
+            }
+            // v3: sizes. Drop store matches found for the wrong size, re-read the rest, re-search.
+            if (v < 3) {
+                s = s.copy(items = s.items.map { item ->
+                    val want = com.morpheus.deals.scrape.Sizes.key(item.wantedSize)
+                    val first = item.products.firstOrNull()
+                    val kept = if (want == null) item.products else item.products.filter { p ->
+                        val pageSize = com.morpheus.deals.scrape.Sizes.first(p.title)
+                        p.url == first?.url || pageSize == null || pageSize == want
+                    }
+                    item.copy(
+                        products = kept.map { it.copy(lastChecked = 0, error = null) },
+                        unitLabel = if (item.unitLabel == "unit") com.morpheus.deals.work.Checker.guessUnit(item.name + " " + (first?.title ?: "")) else item.unitLabel,
+                        lastAutoSearch = 0,
+                        pending = emptyList(),
+                        storeNotes = emptyMap(),
+                    )
+                })
+            }
+            s.copy(settings = s.settings.copy(seedVersion = SEED_VERSION))
         }
     }
 

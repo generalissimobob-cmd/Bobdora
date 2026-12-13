@@ -51,15 +51,25 @@ object AutoFinder {
     private suspend fun search(context: Context, itemId: String) {
         setStatus(itemId, "Reading your product…")
         var item = Repo.item(itemId) ?: return
-        var source = item.products.firstOrNull { it.title.isNotBlank() }
+        var source = item.products.firstOrNull { it.title.isNotBlank() && !it.auto }
+            ?: item.products.firstOrNull { it.title.isNotBlank() }
         if (source == null) {
             item.products.firstOrNull()?.let { Checker.refreshProduct(context, itemId, it.id) }
             item = Repo.item(itemId) ?: return
             source = item.products.firstOrNull { it.title.isNotBlank() }
         }
-        val sourceTitle = source?.title?.takeIf { it.isNotBlank() } ?: item.name
-        val variant = source?.variant
-        val query = (StoreSearch.queryFrom(sourceTitle) + (variant?.let { " $it" } ?: "")).trim()
+        // Auto-found rows that turned out to be the wrong size are dropped and searched again.
+        val wrong = item.products.filter { it.auto && it.error?.startsWith("Wrong size") == true }
+        if (wrong.isNotEmpty()) {
+            Repo.updateItem(itemId) { it.copy(products = it.products.filterNot { p -> p in wrong }) }
+            item = Repo.item(itemId) ?: return
+        }
+
+        val variant = item.wantedSize ?: source?.variant
+        val baseTitle = (source?.title?.takeIf { it.isNotBlank() } ?: item.name)
+            .replace(Regex("""(?i)\bsizes?\s*(\d{1,2}|newborn|nb)(\s*[-–]\s*\d{1,2})?"""), " ")
+        val sourceTitle = baseTitle + (variant?.let { " $it" } ?: "")
+        val query = (StoreSearch.queryFrom(baseTitle) + (variant?.let { " $it" } ?: "")).trim()
 
         val have = item.products.map { it.store }.toSet()
         val notes = item.storeNotes.filterKeys { it !in have }.toMutableMap()
@@ -85,7 +95,7 @@ object AutoFinder {
                     val c = top.first
                     added += TrackedProduct(
                         store = store, url = c.url, title = c.title, parsedUnits = Units.parse(c.title),
-                        variant = if (variant != null && !Matcher.mentionsVariant(c.title, variant)) variant else null,
+                        variant = variant, auto = true,
                     )
                     notes.remove(store)
                 } else {
@@ -114,10 +124,10 @@ object AutoFinder {
     /** ✓ on a possible match. */
     fun accept(context: Context, itemId: String, match: PendingMatch) {
         val item = Repo.item(itemId) ?: return
-        val variant = item.products.firstOrNull { it.variant != null }?.variant
+        val variant = item.wantedSize ?: item.products.firstOrNull { it.variant != null }?.variant
         val product = TrackedProduct(
             store = match.store, url = match.url, title = match.title, parsedUnits = Units.parse(match.title),
-            variant = if (variant != null && !Matcher.mentionsVariant(match.title, variant)) variant else null,
+            variant = variant,
         )
         Repo.updateItem(itemId) {
             it.copy(

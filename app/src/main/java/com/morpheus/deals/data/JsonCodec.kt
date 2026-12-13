@@ -71,6 +71,7 @@ object JsonCodec {
         put("lastChecked", p.lastChecked)
         putOpt("error", p.error)
         putOpt("notifiedKey", p.notifiedKey)
+        put("auto", p.auto)
         put("history", JSONArray().apply {
             p.history.forEach { put(JSONArray().put(it.time).put(it.priceCents)) }
         })
@@ -124,6 +125,7 @@ object JsonCodec {
             lastChecked = o.optLong("lastChecked", 0),
             error = o.str("error"),
             notifiedKey = o.str("notifiedKey"),
+            auto = o.optBoolean("auto", false),
             history = points,
         )
     }

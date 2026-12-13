@@ -61,6 +61,8 @@ data class TrackedProduct(
     val error: String? = null,
     val notifiedKey: String? = null,
     val history: List<PricePoint> = emptyList(),
+    /** Added by the automatic store search (so it can be replaced if it turns out wrong). */
+    val auto: Boolean = false,
 ) {
     val unitCount: Int? get() = unitOverride ?: parsedUnits
 
@@ -124,6 +126,12 @@ data class Item(
     /** Lowest shelf price, for when pack counts aren't known yet. */
     val cheapest: TrackedProduct?
         get() = products.filter { it.priceCents != null && it.error == null }.minByOrNull { it.priceCents!! }
+
+    /** The size this item is, from its name: "Huggies Size 5" -> "Size 5". */
+    val wantedSize: String? get() = com.morpheus.deals.scrape.Sizes.wanted(name)
+
+    /** The size to read for a product row: its own, else the item's. */
+    fun sizeFor(p: TrackedProduct): String? = wantedSize ?: p.variant
 
     /** What to headline: best per unit, else cheapest price. */
     val headline: TrackedProduct? get() = best ?: cheapest

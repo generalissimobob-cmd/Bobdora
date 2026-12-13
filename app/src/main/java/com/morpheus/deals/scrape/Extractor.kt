@@ -19,6 +19,8 @@ data class Extracted(
     val window: String,
     val priceSource: String?,
     val variantMissing: Boolean = false,
+    /** Set when the page is a different size than wanted and that size couldn't be picked, e.g. "Size 3". */
+    val wrongSize: String? = null,
 )
 
 /**
@@ -42,10 +44,14 @@ object Extractor {
     private val anyPriceRx = Regex(D)
     private val strongSaleRx = Regex("""\b(Rollback|Clearance|Instant Savings|Manufacturer's Savings|Member Savings|mPerks)\b""")
 
-    fun extract(store: StoreId, page: PageResult, variant: String? = null): Extracted {
+    /**
+     * @param variant the size this product should be ("Size 5"), or null.
+     * @param selected true when the size was tapped on the page before reading (so the shown price is that size's).
+     */
+    fun extract(store: StoreId, page: PageResult, variant: String? = null, selected: Boolean = false): Extracted {
         val dbg = mutableListOf<String>()
         val v = variant?.trim()?.takeIf { it.isNotEmpty() }
-        val vRx = v?.let { Regex("""(?i)\b""" + Regex.escape(it).replace(" ", "\\E\\s*\\Q") + """\b(?![\d.])""") }
+        val vKey = Sizes.key(v)
 
         // 1. JSON-LD
         val products = mutableListOf<JSONObject>()
@@ -54,32 +60,25 @@ object Extractor {
         }
         val ldProduct = products.firstOrNull { offerPrices(it.opt("offers")).isNotEmpty() } ?: products.firstOrNull()
         val ldName = ldProduct?.optString("name")?.takeIf { it.isNotBlank() }
-        var ldPrice: Int? = null
-        var source: String? = null
-        if (vRx != null) {
-            // A product/variant whose name mentions the size, or an offer that mentions it.
-            val variantProduct = products.firstOrNull { vRx.containsMatchIn(it.optString("name")) && offerPrices(it.opt("offers")).isNotEmpty() }
-            val fromVariant = variantProduct?.let { offerPrices(it.opt("offers")).minOrNull() }
-            val fromOffer = products.asSequence().flatMap { offerObjects(it.opt("offers")) }
-                .firstOrNull { vRx.containsMatchIn(it.toString()) }?.let { singlePrice(it) }
-            ldPrice = fromVariant ?: fromOffer
-            if (ldPrice != null) source = "Product data for $v"
-        } else if (ldProduct != null) {
-            val all = offerPrices(ldProduct.opt("offers")).distinct()
-            ldPrice = all.minOrNull()
-            if (ldPrice != null) source = if (all.size > 1) "Lowest of ${all.size} options — set a size if this page has several" else "Product data"
-        }
+        val rawTitle = ldName ?: cleanTitle(page.title)
+        val titleSize = Sizes.first(rawTitle) ?: Sizes.first(cleanTitle(page.title))
         val upc = ldProduct?.let { p ->
             listOf("gtin12", "gtin13", "gtin14", "gtin", "gtin8", "upc").firstNotNullOfOrNull { k ->
                 p.optString(k).takeIf { it.isNotBlank() }
             }
         } ?: page.metas.entries.firstOrNull { it.key.contains("gtin", true) || it.key.contains("upc", true) }?.value
-        dbg += "JSON-LD products: ${products.size}, price: ${ldPrice?.let(::fmt) ?: "none"}" + (v?.let { " (looking for $it)" } ?: "")
 
-        val title = ldName ?: cleanTitle(page.title)
+        // How to treat sizes on this page.
+        val mode = when {
+            v == null -> Mode.PLAIN
+            selected -> Mode.SELECTED                       // we tapped the size; the page now shows it
+            titleSize != null && titleSize == vKey -> Mode.PLAIN   // single-size page of the right size
+            else -> Mode.VARIANT                            // must find that size's price in the data
+        }
+        dbg += "Size: wanted=${v ?: "-"} page=${titleSize ?: "-"} sizesOnPage=${page.sizes} pick=${page.selectResult ?: "-"} mode=$mode"
 
         // 2. Text near the title
-        val window = windowAround(page.text, title)
+        val window = windowAround(page.text, rawTitle)
         val yourPrice = yourPriceRx.find(window)?.money()
         val onlinePrice = onlinePriceRx.find(window)?.money()
         val nowPrice = nowRx.find(window)?.money()
@@ -96,34 +95,62 @@ object Extractor {
         val metaPrice = page.metas.entries
             .firstOrNull { it.key.contains("price", true) && !it.key.contains("currency", true) }
             ?.value?.let { money(it) }
-        dbg += "Meta price: ${metaPrice?.let(::fmt) ?: "none"}"
 
-        // Size-specific price in the page text, e.g. "Size 5 ... $49.99"
-        val variantTextPrice = vRx?.let { rx ->
-            rx.findAll(page.text).mapNotNull { m ->
+        var price: Int? = null
+        var source: String? = null
+        var wrongSize: String? = null
+
+        // The size's own entry in the product data, or "Size 5 … $49.99" in the page text.
+        var variantPrice: Int? = null
+        var variantSource: String? = null
+        if (vKey != null) {
+            val sizeRx = Regex("""(?i)\bsize\s*""" + Regex.escape(vKey) + """(?![\d.])""")
+            val fromVariant = products.firstOrNull { sizeRx.containsMatchIn(it.optString("name")) && offerPrices(it.opt("offers")).isNotEmpty() }
+                ?.let { offerPrices(it.opt("offers")).minOrNull() }
+            val fromOffer = products.asSequence().flatMap { offerObjects(it.opt("offers")) }
+                .firstOrNull { sizeRx.containsMatchIn(it.toString()) }?.let { singlePrice(it) }
+            val fromText = sizeRx.findAll(page.text).mapNotNull { m ->
                 val after = page.text.substring(m.range.last + 1, minOf(page.text.length, m.range.last + 120))
                 anyPriceRx.find(after)?.money()
             }.firstOrNull()
-        }
-        dbg += "Size text price: ${variantTextPrice?.let(::fmt) ?: "none"}"
-
-        // Decide the price you'd pay
-        var price: Int?
-        if (v != null) {
-            // With a size set, only trust prices tied to that size.
-            price = ldPrice ?: variantTextPrice
-            if (price != null && source == null) source = "Page text next to \"$v\""
-        } else {
-            val (pp, src) = when (store) {
-                StoreId.COSTCO -> pick(yourPrice to "\"Your Price\"", ldPrice to source, onlinePrice to "\"Online Price\"", metaPrice to "Price tag data")
-                StoreId.WALMART -> pick(nowPrice to "\"Now/Current price\"", ldPrice to source, metaPrice to "Price tag data")
-                else -> pick(ldPrice to source, nowPrice to "\"Now/Price\" text", metaPrice to "Price tag data")
+            variantPrice = fromVariant ?: fromOffer ?: fromText
+            variantSource = when {
+                fromVariant != null || fromOffer != null -> "Product data for $v"
+                fromText != null -> "Page text next to \"$v\""
+                else -> null
             }
-            price = pp
-            source = src
+            dbg += "Size price: data=${(fromVariant ?: fromOffer)?.let(::fmt)} text=${fromText?.let(::fmt)}"
+        }
+
+        if (mode == Mode.VARIANT) {
+            price = variantPrice
+            source = variantSource
+            if (price == null && titleSize != null && titleSize != vKey) wrongSize = Sizes.label(titleSize)
+        }
+
+        // A page that sells several sizes but where the wanted one couldn't be picked must not fall back
+        // to "some" price — that's how a Size 3 price ended up on a Size 5 item.
+        val multiSize = page.sizes.size > 1 || Sizes.all(page.text.take(40000)).size > 1
+        val blockFallback = mode == Mode.VARIANT && multiSize
+        if (price == null && wrongSize == null && !blockFallback) {
+            // Normal page (or the size was tapped and the page now shows it).
+            val ldAll = ldProduct?.let { offerPrices(it.opt("offers")).distinct() } ?: emptyList()
+            val ldPrice = if (mode == Mode.SELECTED) null else ldAll.minOrNull()   // product data may still be the default size
+            val ldSrc = if (ldAll.size > 1) "Lowest of ${ldAll.size} options" else "Product data"
+            val (pp, src) = when (store) {
+                StoreId.COSTCO -> pick(yourPrice to "\"Your Price\"", ldPrice to ldSrc, onlinePrice to "\"Online Price\"", metaPrice to "Price tag data")
+                StoreId.WALMART -> pick(nowPrice to "\"Now/Current price\"", ldPrice to ldSrc, metaPrice to "Price tag data")
+                else -> pick(ldPrice to ldSrc, nowPrice to "\"Now/Price\" text", metaPrice to "Price tag data")
+            }
+            price = pp ?: if (mode == Mode.SELECTED) variantPrice else null
+            source = src ?: if (mode == Mode.SELECTED) variantSource else null
             if (price == null) {
                 price = anyPriceRx.find(window)?.money()
                 if (price != null) source = "First price near the product name (less reliable)"
+            }
+            if (mode == Mode.SELECTED && source != null) source = "Picked $v on the page · $source"
+            if (mode == Mode.VARIANT && price != null) {
+                source = "$source (page doesn't say which size)"
             }
         }
 
@@ -150,31 +177,46 @@ object Extractor {
             else -> strong
         }
 
+        val title = if (v != null && mode != Mode.PLAIN && wrongSize == null) Sizes.retitle(rawTitle, v) else rawTitle
+        val units = when (mode) {
+            Mode.PLAIN -> Units.parse(rawTitle) ?: Units.fromText(window) ?: Units.fromText(page.text.take(20000))
+            else -> variantUnits(page.text, v) ?: sizeNearUnits(page.text, vKey)
+        }
+
         return Extracted(
             title = title,
-            priceCents = price,
+            priceCents = if (wrongSize != null) null else price,
             regularCents = regular,
-            onSale = onSale,
+            onSale = onSale && wrongSize == null,
             saleText = saleText,
             saleEnds = if (onSale) ends else null,
-            units = variantUnits(page.text, v)
-                ?: if (v == null) (Units.parse(title) ?: Units.fromText(window) ?: Units.fromText(page.text.take(20000))) else null,
+            units = units,
             upc = upc,
             debug = dbg + "Price source: ${source ?: "none"}",
             window = window.take(1500),
             priceSource = source,
-            variantMissing = v != null && price == null,
+            variantMissing = v != null && price == null && wrongSize == null,
+            wrongSize = wrongSize,
         )
     }
+
+    private enum class Mode { PLAIN, SELECTED, VARIANT }
 
     private fun pick(vararg options: Pair<Int?, String?>): Pair<Int?, String?> =
         options.firstOrNull { it.first != null } ?: (null to null)
 
     /** Costco lists counts like "Size 5 - Total Quantity156 Count(s)". */
     private fun variantUnits(text: String, v: String?): Int? {
-        if (v == null) return null
-        val rx = Regex("""(?i)""" + Regex.escape(v) + """\s*-?\s*Total\s+Quantity\s*(\d{1,4})""")
+        val k = Sizes.key(v) ?: return null
+        val rx = Regex("""(?i)size\s*""" + Regex.escape(k) + """\s*-?\s*Total\s+Quantity\s*(\d{1,4})""")
         return rx.find(text)?.groupValues?.get(1)?.toIntOrNull()
+    }
+
+    /** "Size 5, 156 Count" / "Size 5 (27+ lbs) 156 ct" */
+    private fun sizeNearUnits(text: String, k: String?): Int? {
+        if (k == null) return null
+        val rx = Regex("""(?i)size\s*""" + Regex.escape(k) + """(?![\d.])[^\n$]{0,40}?(\d{2,4})\s*-?\s*(?:count|ct|diapers|pack)\b""")
+        return rx.find(text)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 2..2000 }
     }
 
     // ---------- helpers ----------

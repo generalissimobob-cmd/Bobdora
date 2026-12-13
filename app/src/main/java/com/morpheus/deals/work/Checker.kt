@@ -124,24 +124,31 @@ object Checker {
 
     suspend fun refreshProduct(context: Context, itemId: String, productId: String): TrackedProduct? {
         val p = Repo.product(itemId, productId) ?: return null
+        val item = Repo.item(itemId)
+        val size = item?.sizeFor(p)
         val location = p.locationId?.let { id -> Repo.state.value.locations.firstOrNull { it.id == id } }
         val page = loadMutex.withLock {
             location?.cookies?.let { withContext(Dispatchers.Main) { applyCookies(p.store, it) } }
-            PageLoader(context).load(p.url)
+            PageLoader(context).load(p.url, select = size)
         }
         val now = System.currentTimeMillis()
 
         val updated: TrackedProduct = if (page.error != null) {
             p.copy(lastChecked = now, error = page.error)
         } else {
-            val e = Extractor.extract(p.store, page, p.variant)
+            val e = Extractor.extract(p.store, page, size, page.sizeSelected)
             if (e.priceCents == null) {
                 p.copy(
                     lastChecked = now,
                     title = e.title.ifBlank { p.title },
+                    priceCents = null, regularCents = null, onSale = false, saleText = null, saleEnds = null,
                     priceSource = null,
-                    error = if (e.variantMissing) "Couldn't find the ${p.variant} price on the page. Open it to check, or tap Size to change it."
-                    else "Couldn't find a price on the page (you may need to sign in or pick a store/size)",
+                    error = when {
+                        e.wrongSize != null -> "Wrong size: this page is ${e.wrongSize}, not $size" +
+                            if (p.auto) ". Finding the right one…" else ". Share the $size page instead."
+                        e.variantMissing -> "Couldn't select $size on this page"
+                        else -> "Couldn't find a price on the page (you may need to sign in)"
+                    },
                 )
             } else {
                 val last = p.history.lastOrNull()
@@ -165,6 +172,13 @@ object Checker {
             }
         }
         Repo.updateProduct(itemId, productId) { updated.copy(unitOverride = it.unitOverride, notifiedKey = it.notifiedKey) }
+        // "per unit" -> "per diaper"/"per can" once we know what it is.
+        if (item != null && item.unitLabel == "unit") {
+            val guess = guessUnit(item.name + " " + updated.title)
+            if (guess != "unit") Repo.updateItem(itemId) { it.copy(unitLabel = guess) }
+        }
+        // A wrong-size match the app found on its own gets replaced automatically.
+        if (updated.auto && updated.error?.startsWith("Wrong size") == true) AutoFinder.start(context, itemId)
         return updated
     }
 

@@ -71,7 +71,6 @@ fun ItemScreen(state: AppState, itemId: String, pad: PaddingValues, onBack: () -
     var editing by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var unitsFor by remember { mutableStateOf<TrackedProduct?>(null) }
-    var sizeFor by remember { mutableStateOf<TrackedProduct?>(null) }
 
     // Opening an item checks every store on its own (weekly at most).
     LaunchedEffect(itemId) {
@@ -131,7 +130,6 @@ fun ItemScreen(state: AppState, itemId: String, pad: PaddingValues, onBack: () -
                 onRefresh = { Checker.startRefresh(ctx, itemId, p.id) },
                 onOpen = { openUrl(ctx, p.url) },
                 onUnits = { unitsFor = p },
-                onSize = { sizeFor = p },
                 onRemove = { Repo.removeProduct(itemId, p.id) },
             )
         }
@@ -172,6 +170,7 @@ fun ItemScreen(state: AppState, itemId: String, pad: PaddingValues, onBack: () -
             text = {
                 Column {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
+                    Text("Put the size in the name (Size 5) and every store is checked for that size.", style = Type.small, color = Palette.Faint)
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Compare per (can, diaper…)") }, singleLine = true)
                 }
@@ -213,32 +212,6 @@ fun ItemScreen(state: AppState, itemId: String, pad: PaddingValues, onBack: () -
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { unitsFor = null }) { Text("Cancel") } },
-        )
-    }
-
-    sizeFor?.let { p ->
-        var text by remember(p.id) { mutableStateOf(p.variant ?: "") }
-        AlertDialog(
-            onDismissRequest = { sizeFor = null }, containerColor = Palette.Panel,
-            title = { Text("Size / option", style = Type.title) },
-            text = {
-                Column {
-                    Text("For pages that sell several sizes. Only this size's price is read.", style = Type.small, color = Palette.Sub)
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Size 5 (blank for none)") }, singleLine = true)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val v = text.trim().ifBlank { null }
-                    Repo.updateItem(itemId) { cur ->
-                        cur.copy(products = cur.products.map { if (it.url == p.url && it.variant == p.variant) it.copy(variant = v, parsedUnits = null) else it })
-                    }
-                    sizeFor = null
-                    Checker.startRefreshAllFor(ctx, itemId, p.url)
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { sizeFor = null }) { Text("Cancel") } },
         )
     }
 
@@ -316,7 +289,7 @@ private fun HeroCard(item: Item, best: TrackedProduct?, worstUnit: Double?) {
 @Composable
 private fun StoreRow(
     item: Item, p: TrackedProduct, isBest: Boolean, worstUnit: Double?, busy: Boolean,
-    onRefresh: () -> Unit, onOpen: () -> Unit, onUnits: () -> Unit, onSize: () -> Unit, onRemove: () -> Unit,
+    onRefresh: () -> Unit, onOpen: () -> Unit, onUnits: () -> Unit, onRemove: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     val glow = when {
@@ -335,7 +308,7 @@ private fun StoreRow(
                     else if (p.isDeal) { Spacer(Modifier.width(8.dp)); Pill("Sale", RoseBrush, textColor = Color.White) }
                 }
                 if (p.title.isNotBlank()) {
-                    Text(p.title + (p.variant?.let { " · $it" } ?: ""), style = Type.small, color = Palette.Faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(p.title, style = Type.small, color = Palette.Faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Box {
@@ -348,7 +321,6 @@ private fun StoreRow(
                     DropdownMenuItem(text = { Text("Refresh") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) }, onClick = { menu = false; onRefresh() })
                     DropdownMenuItem(text = { Text("Open store page") }, leadingIcon = { Icon(Icons.Filled.Public, null) }, onClick = { menu = false; onOpen() })
                     DropdownMenuItem(text = { Text("Pack count") }, leadingIcon = { Icon(Icons.Filled.Inventory2, null) }, onClick = { menu = false; onUnits() })
-                    DropdownMenuItem(text = { Text("Size / option") }, leadingIcon = { Icon(Icons.Filled.Straighten, null) }, onClick = { menu = false; onSize() })
                     DropdownMenuItem(text = { Text("Remove store") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { menu = false; onRemove() })
                 }
             }

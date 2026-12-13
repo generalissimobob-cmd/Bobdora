@@ -64,10 +64,10 @@ class ScreensTest {
     private val huggies5 = Item(
         id = "h5", name = "Huggies Size 5", unitLabel = "diaper", lastAutoSearch = now,
         products = listOf(
-            TrackedProduct(id = "h1", store = StoreId.COSTCO, url = "u5", variant = "Size 5", title = "Huggies Plus Diapers Sizes 3 - 7", priceCents = 4499, regularCents = 4999, onSale = true, saleText = "$5.00 off", saleEnds = "12/24/26", parsedUnits = 156, lastChecked = now - hr, history = hist(4999, 4999, 4999, 4499), priceSource = "Product data for Size 5"),
+            TrackedProduct(id = "h1", store = StoreId.COSTCO, url = "u5", variant = "Size 5", title = "Huggies Plus Diapers Size 5", priceCents = 4499, regularCents = 4999, onSale = true, saleText = "$5.00 off", saleEnds = "12/24/26", parsedUnits = 156, lastChecked = now - hr, history = hist(4999, 4999, 4999, 4499), priceSource = "Picked Size 5 on the page · \"Your Price\""),
             TrackedProduct(id = "h2", store = StoreId.WALMART, locationId = "wn", url = "u6", title = "Huggies Plus Diapers Size 5 (27+ Pounds), 156 Count", priceCents = 6447, parsedUnits = 156, lastChecked = now - hr),
             TrackedProduct(id = "h3", store = StoreId.WALMART, locationId = "wd", url = "u6", title = "Huggies Plus Diapers Size 5 (27+ Pounds), 156 Count", priceCents = 6447, parsedUnits = 156, lastChecked = now - hr),
-            TrackedProduct(id = "h4", store = StoreId.TARGET, locationId = "td", url = "u7", title = "Huggies Snug & Dry Diapers - Size 5 - 168ct", error = "Store blocked the check. Open the store in Stores tab, then try again.", lastChecked = now - hr),
+            TrackedProduct(id = "h4", store = StoreId.TARGET, locationId = "td", url = "u7", title = "Huggies Plus Diapers - Size 3 - 204ct", error = "Wrong size: this page is Size 3, not Size 5. Finding the right one…", auto = true, lastChecked = now - hr),
         ),
     )
     private val huggies4 = Item(
