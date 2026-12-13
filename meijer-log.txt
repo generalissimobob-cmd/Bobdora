@@ -1,0 +1,21 @@
+status 403 after 117ms, final url https://www.meijer.com/shopping/search.html?text=Coca%20Cola
+t+1s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+2s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+3s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+4s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+5s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+6s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+7s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+8s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+9s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+10s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+11s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+12s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+13s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+14s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+15s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+16s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+17s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+18s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+19s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
+t+20s {"anchors":0,"productish":0,"text":217,"title":"Access Denied"}
