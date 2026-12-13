@@ -281,11 +281,15 @@ private fun HeroCard(item: Item, best: TrackedProduct?, worstUnit: Double?) {
         Spacer(Modifier.height(4.dp))
         StoreTag(headline.store, storeLabel(headline), style = Type.body.copy(fontWeight = FontWeight.SemiBold), color = Palette.Text)
         Spacer(Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.Bottom) {
             GradientText(money(headline.priceCents), Type.title, GoldBrush)
-            packText(headline, item)?.let { Text("  for $it", style = Type.body, color = Palette.Sub) }
+            packText(headline, item)?.let {
+                Spacer(Modifier.width(6.dp))
+                Text("for $it", style = Type.body, color = Palette.Sub)
+            }
             headline.regularCents?.let {
-                Text("  ${money(it)}", style = Type.body.copy(textDecoration = TextDecoration.LineThrough), color = Palette.Faint)
+                Spacer(Modifier.width(10.dp))
+                Text(money(it), style = Type.body.copy(textDecoration = TextDecoration.LineThrough), color = Palette.Faint)
             }
         }
         if (headline.isDeal) {
@@ -361,7 +365,8 @@ private fun StoreRow(
                     Row(verticalAlignment = Alignment.Bottom) {
                         GradientText(money(p.priceCents), Type.price, if (p.isDeal) GoldBrush else TitleBrush)
                         p.regularCents?.let {
-                            Text("  ${money(it)}", style = Type.small.copy(textDecoration = TextDecoration.LineThrough), color = Palette.Faint, modifier = Modifier.padding(bottom = 4.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(money(it), style = Type.small.copy(textDecoration = TextDecoration.LineThrough), color = Palette.Faint, modifier = Modifier.padding(bottom = 4.dp))
                         }
                     }
                     Text(packText(p, item)?.let { "for $it" } ?: "pack size unknown", style = Type.small, color = Palette.Sub)

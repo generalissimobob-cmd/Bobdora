@@ -91,7 +91,7 @@ fun GlassNavBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Mod
         modifier
             .fillMaxWidth()
             .height(74.dp)
-            .glass(RoundedCornerShape(30.dp), glow = Palette.Violet, elevation = 28.dp),
+            .glass(RoundedCornerShape(30.dp), glow = Palette.Violet, elevation = 28.dp, base = 0.88f),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -108,8 +108,7 @@ fun GlassNavBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Mod
                         .size(40.dp)
                         .then(
                             if (on) Modifier
-                                .shadow(16.dp, CircleShape, clip = false, ambientColor = Palette.Gold, spotColor = Palette.Gold)
-                                .background(Brush.radialGradient(listOf(Palette.Gold.copy(alpha = 0.35f), Color.Transparent)), CircleShape)
+                                .background(Brush.radialGradient(listOf(Palette.Gold.copy(alpha = 0.42f), Palette.Gold.copy(alpha = 0.10f), Color.Transparent)), CircleShape)
                             else Modifier,
                         ),
                     contentAlignment = Alignment.Center,

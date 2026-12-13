@@ -2,6 +2,7 @@
 
 package com.morpheus.deals.ui
 
+import android.graphics.BlurMaskFilter
 import android.os.Build
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -49,7 +50,15 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -125,10 +134,11 @@ fun Modifier.glass(
     glow: Color = Palette.Violet,
     elevation: Dp = 20.dp,
     strength: Float = 1f,
+    base: Float = 0.55f,
 ): Modifier = this
-    .shadow(elevation, shape, clip = false, ambientColor = glow.copy(alpha = 0.55f), spotColor = glow)
+    .drawBehind { drawOuterGlow(shape, glow, elevation) }
     .clip(shape)
-    .background(Color(0xFF0B0F30).copy(alpha = 0.55f))
+    .background(Color(0xFF0B0F30).copy(alpha = base))
     .background(
         Brush.linearGradient(
             listOf(
@@ -139,13 +149,15 @@ fun Modifier.glass(
         ),
     )
     .drawBehind {
-        // Reflection: a soft light streak across the upper-left of the pane.
+        // Reflection: a soft light streak across the upper-left of the pane…
         drawRect(
             Brush.linearGradient(
                 listOf(Color.White.copy(alpha = 0.13f * strength), Color.Transparent),
                 start = Offset(0f, 0f), end = Offset(size.width * 0.6f, size.height * 0.7f),
             ),
         )
+        // …and a little depth toward the bottom edge.
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f)), size.height * 0.55f, size.height))
     }
     .border(
         1.dp,
@@ -161,6 +173,31 @@ fun Modifier.glass(
             Offset(size.width * 0.12f, 1.2f), Offset(size.width * 0.88f, 1.2f), strokeWidth = 1.6f,
         )
     }
+
+/**
+ * Soft drop shadow + colored halo drawn only OUTSIDE the shape, so see-through glass
+ * stays clear inside (a normal elevation shadow would show through as a dark box).
+ */
+private fun DrawScope.drawOuterGlow(shape: Shape, glow: Color, elevation: Dp) {
+    if (elevation <= 0.dp || size.width <= 0f || size.height <= 0f) return
+    val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawOuterGlow)) }
+    val blur = elevation.toPx()
+    val androidPath = path.asAndroidPath()
+    clipPath(path, ClipOp.Difference) {
+        drawIntoCanvas { c ->
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            paint.color = android.graphics.Color.argb(140, 0, 0, 0)
+            paint.maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
+            c.nativeCanvas.save()
+            c.nativeCanvas.translate(0f, blur * 0.45f)
+            c.nativeCanvas.drawPath(androidPath, paint)
+            c.nativeCanvas.restore()
+            paint.color = glow.copy(alpha = 0.6f).toArgb()
+            paint.maskFilter = BlurMaskFilter(blur * 0.85f, BlurMaskFilter.Blur.NORMAL)
+            c.nativeCanvas.drawPath(androidPath, paint)
+        }
+    }
+}
 
 /** A light band that sweeps across the surface every few seconds. */
 fun Modifier.shine(): Modifier = composed {
@@ -377,7 +414,7 @@ fun Sparkline(points: List<Int>, color: Color, modifier: Modifier = Modifier) {
             lineTo(0f, size.height)
             close()
         }
-        drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = 0.30f), Color.Transparent)))
+        drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = 0.16f), Color.Transparent)))
         drawPath(line, color.copy(alpha = 0.35f), style = Stroke(width = 7f, cap = StrokeCap.Round))
         drawPath(line, color, style = Stroke(width = 2.5f, cap = StrokeCap.Round))
         drawCircle(Color.White, 4f, Offset(size.width, y(points.last())))
