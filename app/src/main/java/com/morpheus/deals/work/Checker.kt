@@ -1,0 +1,151 @@
+package com.morpheus.deals.work
+
+import android.content.Context
+import com.morpheus.deals.data.PricePoint
+import com.morpheus.deals.data.Repo
+import com.morpheus.deals.data.TrackedProduct
+import com.morpheus.deals.scrape.Extractor
+import com.morpheus.deals.scrape.PageLoader
+import com.morpheus.deals.scrape.StoreSearch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** Reads product pages, saves prices, and sends alerts for new deals. */
+object Checker {
+    private val mutex = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** Status text while a full check is running (null when idle). */
+    val status = MutableStateFlow<String?>(null)
+
+    /** Product ids currently being refreshed. */
+    val busy = MutableStateFlow<Set<String>>(emptySet())
+
+    fun startCheckAll(context: Context) {
+        if (status.value != null) return
+        val app = context.applicationContext
+        scope.launch {
+            status.value = "Checking…"
+            try {
+                checkAll(app)
+            } finally {
+                status.value = null
+            }
+        }
+    }
+
+    /** Refreshes one product now. For a brand-new item, also names it from the page. */
+    fun startRefresh(context: Context, itemId: String, productId: String, nameNewItem: Boolean = false) {
+        val app = context.applicationContext
+        scope.launch {
+            busy.value = busy.value + productId
+            try {
+                val p = refreshProduct(app, itemId, productId)
+                if (nameNewItem && p != null && p.title.isNotBlank()) {
+                    Repo.updateItem(itemId) { item ->
+                        if (item.name == NEW_ITEM) item.copy(name = shortName(p.title), unitLabel = guessUnit(p.title)) else item
+                    }
+                }
+                alertNewDeals(app)
+            } finally {
+                busy.value = busy.value - productId
+            }
+        }
+    }
+
+    const val NEW_ITEM = "New item"
+
+    private fun shortName(title: String): String {
+        val q = StoreSearch.queryFrom(title)
+        return (if (q.length >= 6) q else title).take(40)
+    }
+
+    fun guessUnit(title: String): String {
+        val t = title.lowercase()
+        return when {
+            "diaper" in t -> "diaper"
+            "wipe" in t -> "wipe"
+            " can" in t || "cans" in t -> "can"
+            "bottle" in t -> "bottle"
+            "roll" in t -> "roll"
+            "pod" in t -> "pod"
+            else -> "unit"
+        }
+    }
+
+    suspend fun refreshProduct(context: Context, itemId: String, productId: String): TrackedProduct? {
+        val p = Repo.product(itemId, productId) ?: return null
+        val page = PageLoader(context).load(p.url)
+        val now = System.currentTimeMillis()
+
+        val updated: TrackedProduct = if (page.error != null) {
+            p.copy(lastChecked = now, error = page.error)
+        } else {
+            val e = Extractor.extract(p.store, page)
+            if (e.priceCents == null) {
+                p.copy(
+                    lastChecked = now,
+                    title = e.title.ifBlank { p.title },
+                    error = "Couldn't find a price on the page (you may need to sign in or pick a store/size)",
+                )
+            } else {
+                val last = p.history.lastOrNull()
+                val history = if (last == null || last.priceCents != e.priceCents || now - last.time > 20 * 3600_000L) {
+                    (p.history + PricePoint(now, e.priceCents)).takeLast(180)
+                } else p.history
+                p.copy(
+                    title = e.title.ifBlank { p.title },
+                    priceCents = e.priceCents,
+                    regularCents = e.regularCents,
+                    parsedUnits = e.units ?: p.parsedUnits,
+                    onSale = e.onSale,
+                    saleText = e.saleText,
+                    saleEnds = e.saleEnds,
+                    upc = e.upc ?: p.upc,
+                    lastChecked = now,
+                    error = null,
+                    history = history,
+                )
+            }
+        }
+        Repo.updateProduct(itemId, productId) { updated.copy(unitOverride = it.unitOverride, notifiedKey = it.notifiedKey) }
+        return updated
+    }
+
+    /** Checks everything, then alerts once per new deal. */
+    suspend fun checkAll(context: Context): Int = mutex.withLock {
+        val items = Repo.state.value.items
+        val total = items.sumOf { it.products.size }
+        var checked = 0
+        for (item in items) {
+            for (p in item.products) {
+                if (status.value != null) status.value = "Checking ${checked + 1} of $total…"
+                refreshProduct(context, item.id, p.id)
+                checked++
+            }
+        }
+        Repo.updateSettings { it.copy(lastFullCheck = System.currentTimeMillis()) }
+        alertNewDeals(context)
+        checked
+    }
+
+    fun alertNewDeals(context: Context) {
+        for (item in Repo.state.value.items) {
+            for (p in item.products) {
+                val isDeal = p.isDeal || item.hitsTarget(p)
+                val key = if (isDeal) "${p.priceCents}|${p.saleText}|${p.saleEnds}" else null
+                if (isDeal && key != p.notifiedKey) {
+                    Notifier.deal(context, item, p)
+                }
+                if (key != p.notifiedKey) {
+                    Repo.updateProduct(item.id, p.id) { it.copy(notifiedKey = key) }
+                }
+            }
+        }
+    }
+}

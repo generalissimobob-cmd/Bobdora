@@ -1,0 +1,120 @@
+package com.morpheus.deals.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Saves and loads the whole app state as one JSON file. */
+object JsonCodec {
+
+    fun encode(s: AppState): String = JSONObject().apply {
+        put("version", 1)
+        put("items", JSONArray().apply { s.items.forEach { put(item(it)) } })
+        put("locations", JSONArray().apply { s.locations.forEach { put(location(it)) } })
+        put(
+            "settings",
+            JSONObject()
+                .put("updateUrl", s.settings.updateUrl)
+                .put("checkHour", s.settings.checkHour)
+                .put("lastFullCheck", s.settings.lastFullCheck),
+        )
+    }.toString()
+
+    fun decode(text: String): AppState {
+        val o = JSONObject(text)
+        val items = o.optJSONArray("items").objects().map(::readItem)
+        val locations = o.optJSONArray("locations").objects().map(::readLocation)
+        val st = o.optJSONObject("settings") ?: JSONObject()
+        return AppState(
+            items = items,
+            locations = locations,
+            settings = Settings(
+                updateUrl = st.optString("updateUrl", ""),
+                checkHour = st.optInt("checkHour", 7),
+                lastFullCheck = st.optLong("lastFullCheck", 0),
+            ),
+        )
+    }
+
+    private fun item(i: Item) = JSONObject().apply {
+        put("id", i.id)
+        put("name", i.name)
+        put("unitLabel", i.unitLabel)
+        putOpt("targetUnitCents", i.targetUnitCents)
+        put("products", JSONArray().apply { i.products.forEach { put(product(it)) } })
+    }
+
+    private fun product(p: TrackedProduct) = JSONObject().apply {
+        put("id", p.id)
+        put("store", p.store.name)
+        put("url", p.url)
+        put("title", p.title)
+        putOpt("priceCents", p.priceCents)
+        putOpt("regularCents", p.regularCents)
+        putOpt("parsedUnits", p.parsedUnits)
+        putOpt("unitOverride", p.unitOverride)
+        put("onSale", p.onSale)
+        putOpt("saleText", p.saleText)
+        putOpt("saleEnds", p.saleEnds)
+        putOpt("upc", p.upc)
+        put("lastChecked", p.lastChecked)
+        putOpt("error", p.error)
+        putOpt("notifiedKey", p.notifiedKey)
+        put("history", JSONArray().apply {
+            p.history.forEach { put(JSONArray().put(it.time).put(it.priceCents)) }
+        })
+    }
+
+    private fun location(l: Location) = JSONObject()
+        .put("id", l.id).put("store", l.store.name).put("name", l.name).put("primary", l.primary)
+
+    private fun readItem(o: JSONObject) = Item(
+        id = o.optString("id", newId()),
+        name = o.optString("name", "Item"),
+        unitLabel = o.optString("unitLabel", "unit"),
+        targetUnitCents = o.dbl("targetUnitCents"),
+        products = o.optJSONArray("products").objects().map(::readProduct),
+    )
+
+    private fun readProduct(o: JSONObject): TrackedProduct {
+        val hist = o.optJSONArray("history")
+        val points = mutableListOf<PricePoint>()
+        if (hist != null) for (i in 0 until hist.length()) {
+            val a = hist.optJSONArray(i) ?: continue
+            points += PricePoint(a.optLong(0), a.optInt(1))
+        }
+        return TrackedProduct(
+            id = o.optString("id", newId()),
+            store = runCatching { StoreId.valueOf(o.optString("store")) }.getOrDefault(StoreId.OTHER),
+            url = o.optString("url"),
+            title = o.optString("title", ""),
+            priceCents = o.int("priceCents"),
+            regularCents = o.int("regularCents"),
+            parsedUnits = o.int("parsedUnits"),
+            unitOverride = o.int("unitOverride"),
+            onSale = o.optBoolean("onSale", false),
+            saleText = o.str("saleText"),
+            saleEnds = o.str("saleEnds"),
+            upc = o.str("upc"),
+            lastChecked = o.optLong("lastChecked", 0),
+            error = o.str("error"),
+            notifiedKey = o.str("notifiedKey"),
+            history = points,
+        )
+    }
+
+    private fun readLocation(o: JSONObject) = Location(
+        id = o.optString("id", newId()),
+        store = runCatching { StoreId.valueOf(o.optString("store")) }.getOrDefault(StoreId.OTHER),
+        name = o.optString("name"),
+        primary = o.optBoolean("primary", false),
+    )
+
+    private fun JSONArray?.objects(): List<JSONObject> {
+        if (this == null) return emptyList()
+        return (0 until length()).mapNotNull { optJSONObject(it) }
+    }
+
+    private fun JSONObject.int(k: String): Int? = if (has(k) && !isNull(k)) optInt(k) else null
+    private fun JSONObject.dbl(k: String): Double? = if (has(k) && !isNull(k)) optDouble(k) else null
+    private fun JSONObject.str(k: String): String? = if (has(k) && !isNull(k)) optString(k) else null
+}
