@@ -180,7 +180,7 @@ object Extractor {
         val title = if (v != null && mode != Mode.PLAIN && wrongSize == null) Sizes.retitle(rawTitle, v) else rawTitle
         val units = when (mode) {
             Mode.PLAIN -> Units.parse(rawTitle) ?: Units.fromText(window) ?: Units.fromText(page.text.take(20000))
-            else -> variantUnits(page.text, v) ?: sizeNearUnits(page.text, vKey)
+            else -> sizedUnits(page, products, vKey, mode == Mode.SELECTED, dbg)
         }
 
         return Extracted(
@@ -205,18 +205,44 @@ object Extractor {
     private fun pick(vararg options: Pair<Int?, String?>): Pair<Int?, String?> =
         options.firstOrNull { it.first != null } ?: (null to null)
 
-    /** Costco lists counts like "Size 5 - Total Quantity156 Count(s)". */
-    private fun variantUnits(text: String, v: String?): Int? {
-        val k = Sizes.key(v) ?: return null
-        val rx = Regex("""(?i)size\s*""" + Regex.escape(k) + """\s*-?\s*Total\s+Quantity\s*(\d{1,4})""")
-        return rx.find(text)?.groupValues?.get(1)?.toIntOrNull()
-    }
-
-    /** "Size 5, 156 Count" / "Size 5 (27+ lbs) 156 ct" */
-    private fun sizeNearUnits(text: String, k: String?): Int? {
+    /**
+     * Pack count for one size, trying (in order): the heading after the size was tapped, the size's
+     * own product-data entry, "Size 4 - Total Quantity 180", "Size 4, 180-count", "180 Diapers, Size 4",
+     * in visible text and in hidden spec sections.
+     */
+    private fun sizedUnits(page: PageResult, products: List<JSONObject>, k: String?, selected: Boolean, dbg: MutableList<String>): Int? {
         if (k == null) return null
-        val rx = Regex("""(?i)size\s*""" + Regex.escape(k) + """(?![\d.])[^\n$]{0,40}?(\d{2,4})\s*-?\s*(?:count|ct|diapers|pack)\b""")
-        return rx.find(text)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 2..2000 }
+        val size = """size\s*""" + Regex.escape(k) + """(?![\d.])"""
+        // Gap that never crosses into another size ("Size 4 Size 5 … 104 Count" must not give Size 4 the 104).
+        val gap = """(?:(?!size)[^\n$]){0,40}?"""
+        val count = """(\d{2,4})\s*-?\s*(?:count|ct|diapers|pack|wipes|pull-?ups)\b"""
+        val patterns = listOf(
+            Regex("""(?i)$size\s*-?\s*total\s+quantity\s*:?\s*(\d{1,4})"""),
+            Regex("""(?i)$size$gap$count"""),
+            Regex("""(?i)$count$gap$size"""),
+        )
+        fun scan(label: String, text: String): Int? {
+            if (text.isBlank()) return null
+            for (rx in patterns) {
+                val n = rx.find(text)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 2..2000 }
+                if (n != null) { dbg += "Pack count $n from $label"; return n }
+            }
+            return null
+        }
+        // After tapping the size, the heading usually becomes "… Size 4, 180-count".
+        if (selected && page.heading.isNotBlank()) {
+            scan("heading", page.heading)?.let { return it }
+            val headingSize = Sizes.first(page.heading)
+            if (headingSize == k || headingSize == null) {
+                Units.parse(page.heading)?.let { dbg += "Pack count $it from heading"; return it }
+            }
+        }
+        products.firstOrNull { Regex("(?i)$size").containsMatchIn(it.optString("name")) }
+            ?.let { Units.parse(it.optString("name")) }
+            ?.let { dbg += "Pack count $it from product data"; return it }
+        return scan("page text", page.text) ?: scan("hidden page text", page.fullText).also {
+            if (it == null) dbg += "Pack count: not found for ${Sizes.label(k)}"
+        }
     }
 
     // ---------- helpers ----------

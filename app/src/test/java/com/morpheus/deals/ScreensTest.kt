@@ -73,7 +73,8 @@ class ScreensTest {
     private val huggies4 = Item(
         id = "h4i", name = "Huggies Size 4", unitLabel = "diaper", lastAutoSearch = 0,
         products = listOf(
-            TrackedProduct(id = "h41", store = StoreId.COSTCO, url = "u5", variant = "Size 4", title = "Huggies Plus Diapers Sizes 3 - 7", priceCents = 4999, lastChecked = now - hr),
+            TrackedProduct(id = "h41", store = StoreId.COSTCO, url = "u5", variant = "Size 4", title = "Huggies Plus Diapers Size 4", priceCents = 4999, lastChecked = now - hr, priceSource = "Picked Size 4 on the page · \"Your Price\""),
+            TrackedProduct(id = "h42", store = StoreId.WALMART, locationId = "wn", url = "u10", title = "Huggies Plus Diapers Size 4 (22-37 Pounds), 180 Count", priceCents = 6799, parsedUnits = 180, lastChecked = now - hr),
         ),
     )
     private val dew = Item(
@@ -116,6 +117,9 @@ class ScreensTest {
 
     @Config(qualifiers = "w412dp-h1500dp-xxhdpi")
     @Test fun f_more() = shoot("6-more", Tab.MORE) { MoreScreen(sample, it) {} }
+
+    @Config(qualifiers = "w412dp-h1500dp-xxhdpi")
+    @Test fun h_item_huggies4() = shoot("8-item-huggies4", Tab.LIST) { ItemScreen(sample, "h4i", it) {} }
 
     @Test fun g_item_coke_phone() = shoot("7-item-coke-phone", Tab.LIST) { ItemScreen(sample, "coke", it) {} }
 }

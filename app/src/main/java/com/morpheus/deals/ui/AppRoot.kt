@@ -157,6 +157,12 @@ fun AppRoot(shared: MutableState<String?>, openItem: MutableState<String?>) {
         // First launch of this version: go find every item at every store.
         if (Look.live) {
             Repo.state.value.items.filter { it.lastAutoSearch == 0L }.forEach { AutoFinder.start(ctx, it.id) }
+            // Re-read any store whose pack size is missing (new count detection may find it now).
+            val stale = System.currentTimeMillis() - 30 * 60_000
+            Repo.state.value.items.forEach { item ->
+                item.products.filter { it.priceCents != null && it.unitCount == null && it.lastChecked < stale }
+                    .forEach { com.morpheus.deals.work.Checker.startRefresh(ctx, item.id, it.id) }
+            }
         }
     }
 

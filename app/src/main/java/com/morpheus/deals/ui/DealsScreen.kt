@@ -154,6 +154,7 @@ fun ItemSummaryCard(item: Item, searching: String? = null, onClick: () -> Unit) 
             Text(
                 searching ?: "${stores.size} store${if (stores.size == 1) "" else "s"}" +
                     (if (item.pending.isNotEmpty()) " · ${item.pending.size} to confirm" else "") +
+                    (if (item.products.any { it.priceCents != null && it.unitCount == null && it.error == null }) " · pack size needed" else "") +
                     (if (item.products.any { it.error != null }) " · some pages unreadable" else ""),
                 style = Type.small, color = if (searching != null) Palette.Cyan else Palette.Faint, maxLines = 1,
             )

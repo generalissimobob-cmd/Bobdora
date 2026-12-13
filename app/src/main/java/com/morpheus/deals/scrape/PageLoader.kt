@@ -31,6 +31,10 @@ data class PageResult(
     val sizes: List<String> = emptyList(),
     /** What happened when we tried to pick a size: "clicked:…", "select", "none", or null if not asked. */
     val selectResult: String? = null,
+    /** The product heading(s) as shown right now (updates after a size is picked). */
+    val heading: String = "",
+    /** All page text including collapsed/hidden sections (specs tabs, accordions). */
+    val fullText: String = "",
 ) {
     val sizeSelected: Boolean get() = selectResult?.startsWith("clicked") == true || selectResult == "select"
 }
@@ -151,6 +155,8 @@ class PageLoader(private val context: Context) {
                 links = links,
                 error = blockedReason(o.optString("title"), o.optString("text")),
                 sizes = sizes,
+                heading = o.optString("heading"),
+                fullText = o.optString("full"),
             )
         } catch (e: Exception) {
             PageResult(url, error = "Couldn't read page: ${e.message}")
@@ -276,7 +282,10 @@ class PageLoader(private val context: Context) {
         if (!seen[k]) { seen[k] = 1; sizes.push('Size ' + (k === 'newborn' ? 'Newborn' : k)); }
       }
     }
-    return JSON.stringify({url: location.href, title: document.title, text: text, ld: ld, metas: metas, links: links, sizes: sizes});
+    var heading = [].slice.call(document.querySelectorAll('h1,[data-testid*=title],[itemprop=name]')).slice(0, 4)
+      .map(function(h){ return ((h.innerText || h.textContent || '') + '').trim(); }).filter(function(t){ return t.length > 3 && t.length < 300; }).join(' | ');
+    var full = ((document.body && document.body.textContent) || '').replace(/\s+/g, ' ').slice(0, 160000);
+    return JSON.stringify({url: location.href, title: document.title, text: text, ld: ld, metas: metas, links: links, sizes: sizes, heading: heading, full: full});
   } catch (e) { return JSON.stringify({error: String(e)}); }
 })()
 """

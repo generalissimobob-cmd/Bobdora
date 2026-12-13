@@ -272,6 +272,14 @@ private fun HeroCard(item: Item, best: TrackedProduct?, worstUnit: Double?) {
                 headline.saleEnds?.let { Text("  ends $it", style = Type.small, color = Palette.GoldHi) }
             }
         }
+        val missing = item.products.filter { it.priceCents != null && it.unitCount == null && it.error == null }
+        if (missing.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                missing.joinToString(", ") { storeLabel(it) } + " not compared yet — pack size needed below",
+                style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = Palette.GoldHi,
+            )
+        }
         if (best != null && worstUnit != null && worstUnit > best.unitCents!! + 0.05) {
             Spacer(Modifier.height(10.dp))
             Text(
@@ -341,7 +349,7 @@ private fun StoreRow(
                             Text(money(it), style = Type.small.copy(textDecoration = TextDecoration.LineThrough), color = Palette.Faint, modifier = Modifier.padding(bottom = 4.dp))
                         }
                     }
-                    Text(packText(p, item)?.let { "for $it" } ?: "pack size unknown", style = Type.small, color = Palette.Sub)
+                    packText(p, item)?.let { Text("for $it", style = Type.small, color = Palette.Sub) }
                 }
                 p.unitCents?.let { u ->
                     Column(horizontalAlignment = Alignment.End) {
@@ -349,6 +357,10 @@ private fun StoreRow(
                         Text("per ${item.unitLabel}", style = Type.small, color = Palette.Sub)
                     }
                 }
+            }
+            if (p.unitCount == null && p.error == null) {
+                Spacer(Modifier.height(10.dp))
+                PackCountPrompt(item, p)
             }
             p.unitCents?.let { u ->
                 if (worstUnit != null && worstUnit > 0) {
@@ -374,6 +386,41 @@ private fun StoreRow(
             Text(it, style = Type.small, color = Palette.Danger)
         }
         p.priceSource?.let { Text("Price read from: $it", style = Type.small.copy(fontSize = Type.label.fontSize), color = Palette.Faint) }
+    }
+}
+
+/** Asked once, only when a store's page doesn't say how many are in the pack. */
+@Composable
+private fun PackCountPrompt(item: Item, p: TrackedProduct) {
+    var text by remember(p.id) { mutableStateOf("") }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .glass(androidx.compose.foundation.shape.RoundedCornerShape(18.dp), glow = Palette.Gold, elevation = 6.dp, strength = 0.8f)
+            .padding(12.dp),
+    ) {
+        Text(
+            "How many ${plural(item.unitLabel, 2)} in ${p.store.label}'s${item.wantedSize?.let { " $it" } ?: ""} pack?",
+            style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = Palette.GoldHi,
+        )
+        Text("The page doesn't say. You only enter this once.", style = Type.small, color = Palette.Sub)
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = text, onValueChange = { text = it.filter(Char::isDigit).take(4) },
+                placeholder = { Text("180") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(10.dp))
+            GlowButton("Save", Icons.Filled.Check, {
+                val n = text.toIntOrNull()?.takeIf { it > 0 } ?: return@GlowButton
+                // Same page = same pack, for every location row.
+                Repo.updateItem(item.id) { cur ->
+                    cur.copy(products = cur.products.map { if (it.url == p.url && it.variant == p.variant) it.copy(unitOverride = n) else it })
+                }
+            }, enabled = text.toIntOrNull() != null)
+        }
     }
 }
 
