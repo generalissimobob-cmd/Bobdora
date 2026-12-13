@@ -40,15 +40,24 @@ val TealBrush = Brush.linearGradient(listOf(Palette.TealHi, Palette.Teal, Palett
 val TitleBrush = Brush.linearGradient(listOf(Color.White, Color(0xFFDCDFFF), Color(0xFFA99CFF)))
 val RoseBrush = Brush.linearGradient(listOf(Color(0xFFFFB3CF), Palette.Rose, Color(0xFFB44CFF)))
 
-/** Each store's signature colors, for its glowing chip. */
+/** Each store's signature colors, for its glowing chip. Added stores get a stable color from their name. */
 fun storeColors(store: StoreId): Pair<Color, Color> = when (store) {
     StoreId.COSTCO -> Color(0xFFE8213F) to Color(0xFF2F7BFF)
     StoreId.WALMART -> Color(0xFF2F8BFF) to Color(0xFFFFC220)
     StoreId.MEIJER -> Color(0xFFFF3B4E) to Color(0xFFFF8A3D)
     StoreId.CHIEF -> Color(0xFF2ECC71) to Color(0xFFC4F56B)
     StoreId.TARGET -> Color(0xFFFF2D3D) to Color(0xFFFF8A94)
-    StoreId.OTHER -> Palette.Violet to Palette.Cyan
+    else -> customPairs[Math.floorMod(store.name.hashCode(), customPairs.size)]
 }
+
+private val customPairs = listOf(
+    Color(0xFFFFB020) to Color(0xFFFFE066),
+    Color(0xFF8B7CFF) to Color(0xFF38C8FF),
+    Color(0xFF2EF2C8) to Color(0xFF38C8FF),
+    Color(0xFFFF4F8B) to Color(0xFFB44CFF),
+    Color(0xFFFF8A3D) to Color(0xFFFFD166),
+    Color(0xFF7CFF6B) to Color(0xFF2EF2C8),
+)
 
 object Type {
     val hero = TextStyle(fontSize = 54.sp, fontWeight = FontWeight.Black, letterSpacing = (-1.5).sp, lineHeight = 58.sp)

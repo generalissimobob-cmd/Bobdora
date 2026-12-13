@@ -79,13 +79,13 @@ object AutoFinder {
         for (store in StoreId.main) {
             if (store in have) continue
             if (StoreSearch.searchUrl(store, "x") == null) {
-                notes[store] = "Search isn't built for ${store.label} yet. Share a product link from its site to add it."
+                notes[store] = "${store.label}'s site search isn't supported here. Tap Look myself."
                 continue
             }
             setStatus(itemId, "Searching ${store.label}…")
             val result = StoreSearch.find(context, store, query, sourceTitle)
             pending.removeAll { it.store == store }
-            result.onFailure { notes[store] = "Couldn't search ${store.label}: ${it.message}" }
+            result.onFailure { notes[store] = it.message ?: "Couldn't search ${store.label}. Tap Look myself." }
             result.onSuccess { list ->
                 val judged = list.map { it to Matcher.score(sourceTitle, variant, it.title) }
                     .filter { it.second > 0.0 }
@@ -104,7 +104,7 @@ object AutoFinder {
                         pending += maybes.map { (c, sc) -> PendingMatch(store = store, title = c.title, url = c.url, score = sc) }
                         notes.remove(store)
                     } else {
-                        notes[store] = "Not found at ${store.label}"
+                        notes[store] = "Not found in ${store.label}'s search results. Tap Look myself to double-check."
                     }
                 }
             }
@@ -143,7 +143,7 @@ object AutoFinder {
     fun reject(itemId: String, match: PendingMatch) {
         Repo.updateItem(itemId) { item ->
             val left = item.pending.filterNot { it.id == match.id }
-            val notes = if (left.none { it.store == match.store }) item.storeNotes + (match.store to "No match at ${match.store.label}") else item.storeNotes
+            val notes = if (left.none { it.store == match.store }) item.storeNotes + (match.store to "No match picked at ${match.store.label}. Tap Look myself.") else item.storeNotes
             item.copy(pending = left, storeNotes = notes)
         }
     }

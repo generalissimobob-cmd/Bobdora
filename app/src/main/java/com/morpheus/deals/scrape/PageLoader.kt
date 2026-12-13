@@ -26,6 +26,11 @@ data class PageResult(
     val ld: List<String> = emptyList(),
     val metas: Map<String, String> = emptyMap(),
     val links: List<Pair<String, String>> = emptyList(),
+    /** For each link: the text of the result box around it (name, price…), same order as [links]. */
+    val cards: List<String> = emptyList(),
+    /** The site's search address with {q}, if the page advertises one (OpenSearch or its search box). */
+    val searchForm: String? = null,
+    val openSearchUrl: String? = null,
     val error: String? = null,
     /** Size buttons/options found on the page, e.g. ["Size 3", "Size 4", "Size 5"]. */
     val sizes: List<String> = emptyList(),
@@ -49,10 +54,14 @@ class PageLoader(private val context: Context) {
     /**
      * @param select a size to pick on the page first ("Size 5"), exactly like tapping it yourself.
      */
-    suspend fun load(url: String, settleMs: Long = 6000, timeoutMs: Long = 75_000, select: String? = null): PageResult =
+    suspend fun load(
+        url: String, settleMs: Long = 6000, timeoutMs: Long = 75_000, select: String? = null,
+        /** Scroll down first so search results that load as you scroll are there. */
+        scroll: Boolean = false,
+    ): PageResult =
         try {
             withContext(Dispatchers.Main) {
-                withTimeout(timeoutMs) { loadInner(url, settleMs, select) }
+                withTimeout(timeoutMs) { loadInner(url, settleMs, select, scroll) }
             }
         } catch (e: TimeoutCancellationException) {
             PageResult(url, error = "Page took too long to load")
@@ -61,7 +70,7 @@ class PageLoader(private val context: Context) {
         }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun loadInner(url: String, settleMs: Long, select: String?): PageResult =
+    private suspend fun loadInner(url: String, settleMs: Long, select: String?, scroll: Boolean): PageResult =
         suspendCancellableCoroutine { cont ->
             val handler = Handler(Looper.getMainLooper())
             val wv = WebView(context.applicationContext)
@@ -102,7 +111,17 @@ class PageLoader(private val context: Context) {
             val grabber = Runnable {
                 if (finished || started) return@Runnable
                 started = true
-                if (select != null) trySelect(true) else grabNow()
+                when {
+                    select != null -> trySelect(true)
+                    scroll -> {
+                        wv.evaluateJavascript("window.scrollTo(0, document.body.scrollHeight / 2)", null)
+                        handler.postDelayed({
+                            if (!finished) wv.evaluateJavascript("window.scrollTo(0, document.body.scrollHeight)", null)
+                            handler.postDelayed({ grabNow() }, 2200)
+                        }, 1600)
+                    }
+                    else -> grabNow()
+                }
             }
             grab = grabber
 
@@ -139,10 +158,12 @@ class PageLoader(private val context: Context) {
             val metas = mutableMapOf<String, String>()
             o.optJSONObject("metas")?.let { m -> m.keys().forEach { k -> metas[k] = m.optString(k) } }
             val links = mutableListOf<Pair<String, String>>()
+            val cards = mutableListOf<String>()
             o.optJSONArray("links")?.let { a ->
                 for (i in 0 until a.length()) {
                     val pair = a.optJSONArray(i) ?: continue
                     links += pair.optString(0) to pair.optString(1)
+                    cards += pair.optString(2)
                 }
             }
             val sizes = o.optJSONArray("sizes")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
@@ -157,6 +178,9 @@ class PageLoader(private val context: Context) {
                 sizes = sizes,
                 heading = o.optString("heading"),
                 fullText = o.optString("full"),
+                cards = cards,
+                searchForm = o.optString("searchForm").takeIf { it.isNotBlank() },
+                openSearchUrl = o.optString("openSearch").takeIf { it.isNotBlank() },
             )
         } catch (e: Exception) {
             PageResult(url, error = "Couldn't read page: ${e.message}")
@@ -261,14 +285,39 @@ class PageLoader(private val context: Context) {
     var metas = {};
     [].slice.call(document.querySelectorAll('meta[property],meta[name],meta[itemprop]')).forEach(function(m){
       var k = m.getAttribute('property') || m.getAttribute('name') || m.getAttribute('itemprop');
-      if (k && /price|currency|title|gtin|upc|sku/i.test(k)) metas[k] = m.getAttribute('content') || '';
+      if (k && /price|currency|title|gtin|upc|sku|site_name/i.test(k)) metas[k] = m.getAttribute('content') || '';
     });
     [].slice.call(document.querySelectorAll('[itemprop=price]')).slice(0,3).forEach(function(e,i){
       metas['itemprop-price-'+i] = e.getAttribute('content') || e.textContent || '';
     });
-    var links = [].slice.call(document.querySelectorAll('a[href]')).slice(0, 800).map(function(a){
-      return [a.href, ((a.innerText || a.getAttribute('aria-label') || a.title || '') + '').trim().slice(0, 240)];
+    function card(a) {
+      var el = a, best = '';
+      for (var up = 0; up < 6 && el && el.parentElement; up++) {
+        el = el.parentElement;
+        var hrefs = {}; var as = el.querySelectorAll('a[href]');
+        for (var x = 0; x < as.length && x < 12; x++) hrefs[as[x].href.split('#')[0].split('?')[0]] = 1;
+        if (Object.keys(hrefs).length > 2) break;
+        var t = ((el.innerText || '') + '').trim();
+        if (t.length > 600) break;
+        best = t;
+      }
+      return best.slice(0, 600);
+    }
+    var links = [].slice.call(document.querySelectorAll('a[href]')).slice(0, 900).map(function(a){
+      var img = a.querySelector('img');
+      var label = ((a.innerText || a.getAttribute('aria-label') || a.title || (img && img.alt) || '') + '').trim().slice(0, 240);
+      return [a.href, label, card(a)];
     });
+    var searchForm = '';
+    var inputs = document.querySelectorAll('form input[type=search], form input[name=q], form input[name=query], form input[name=search], form input[name=text], form input[name=keyword], form input[name=k], form input[name=searchTerm], form input[name=Ntt], form input[name=term]');
+    for (var si = 0; si < inputs.length && !searchForm; si++) {
+      var f = inputs[si].form;
+      if (!f || !inputs[si].name || (f.method || 'get').toLowerCase() !== 'get') continue;
+      var act = f.action || location.origin + '/search';
+      searchForm = act + (act.indexOf('?') >= 0 ? '&' : '?') + encodeURIComponent(inputs[si].name) + '={q}';
+    }
+    var osl = document.querySelector('link[rel=search][type*=opensearch]');
+    var openSearch = osl ? osl.href : '';
     var text = ((document.body && document.body.innerText) || '').slice(0, 120000);
     var sizes = [], seen = {};
     var all = document.querySelectorAll('button,[role=radio],[role=option],option,label,li,a,span,input');
@@ -285,7 +334,7 @@ class PageLoader(private val context: Context) {
     var heading = [].slice.call(document.querySelectorAll('h1,[data-testid*=title],[itemprop=name]')).slice(0, 4)
       .map(function(h){ return ((h.innerText || h.textContent || '') + '').trim(); }).filter(function(t){ return t.length > 3 && t.length < 300; }).join(' | ');
     var full = ((document.body && document.body.textContent) || '').replace(/\s+/g, ' ').slice(0, 160000);
-    return JSON.stringify({url: location.href, title: document.title, text: text, ld: ld, metas: metas, links: links, sizes: sizes, heading: heading, full: full});
+    return JSON.stringify({url: location.href, title: document.title, text: text, ld: ld, metas: metas, links: links, sizes: sizes, heading: heading, full: full, searchForm: searchForm, openSearch: openSearch});
   } catch (e) { return JSON.stringify({error: String(e)}); }
 })()
 """

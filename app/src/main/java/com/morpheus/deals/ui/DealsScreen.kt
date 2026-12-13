@@ -61,15 +61,11 @@ fun DealsScreen(state: AppState, pad: PaddingValues, onOpen: (String) -> Unit) {
             deals.isEmpty() -> item {
                 EmptyGlass(
                     Icons.Filled.AutoAwesome, "Nothing on sale right now",
-                    "Watching ${state.items.size} items across $stores stores. You'll get a notification the moment one drops.",
+                    "Watching ${state.items.size} items across $stores stores. You'll get a notification the moment one drops. Every price is on the List tab.",
                 )
             }
         }
         items(deals, key = { it.first.id }) { (item, p) -> DealCard(item, p) { onOpen(item.id) } }
-        if (deals.isEmpty() && state.items.isNotEmpty()) {
-            item { SectionLabel("Best prices right now") }
-            items(state.items, key = { "best-" + it.id }) { item -> ItemSummaryCard(item, onClick = { onOpen(item.id) }) }
-        }
         if (broken > 0) item {
             Text(
                 "$broken store page(s) couldn't be read. Open the item to see why.",

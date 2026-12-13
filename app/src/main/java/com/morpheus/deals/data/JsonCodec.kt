@@ -10,6 +10,14 @@ object JsonCodec {
         put("version", 1)
         put("items", JSONArray().apply { s.items.forEach { put(item(it)) } })
         put("locations", JSONArray().apply { s.locations.forEach { put(location(it)) } })
+        put("customStores", JSONArray().apply {
+            s.customStores.forEach { c ->
+                put(
+                    JSONObject().put("id", c.name).put("label", c.label).put("hosts", JSONArray(c.hosts))
+                        .put("home", c.homeUrl).put("online", c.onlineOnly).putOpt("search", c.searchTemplate),
+                )
+            }
+        })
         put(
             "settings",
             JSONObject()
@@ -22,11 +30,22 @@ object JsonCodec {
 
     fun decode(text: String): AppState {
         val o = JSONObject(text)
+        // Added stores first, so products and locations can refer to them.
+        val custom = o.optJSONArray("customStores").objects().map { c ->
+            val hosts = c.optJSONArray("hosts")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+            StoreId(
+                name = c.optString("id"), label = c.optString("label"), hosts = hosts,
+                homeUrl = c.optString("home"), onlineOnly = c.optBoolean("online", true),
+                searchTemplate = c.str("search"), custom = true,
+            )
+        }
+        StoreId.customStores = custom
         val items = o.optJSONArray("items").objects().map(::readItem)
         val locations = o.optJSONArray("locations").objects().map(::readLocation)
         val st = o.optJSONObject("settings") ?: JSONObject()
         return AppState(
             items = items,
+            customStores = custom,
             locations = locations,
             settings = Settings(
                 updateUrl = st.optString("updateUrl", ""),

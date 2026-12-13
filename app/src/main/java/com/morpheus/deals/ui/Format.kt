@@ -11,7 +11,9 @@ import com.morpheus.deals.data.TrackedProduct
 
 /** "Walmart – Napoleon" or just "Costco". */
 fun storeLabel(p: TrackedProduct): String =
-    p.store.label + (Repo.locationName(p.locationId)?.let { " – $it" } ?: "")
+    com.morpheus.deals.data.StoreId.live(p.store).let { st ->
+        st.label + if (st.onlineOnly) " – Online" else (Repo.locationName(p.locationId)?.let { " – $it" } ?: "")
+    }
 
 fun money(cents: Int?): String = cents?.let { "$" + "%.2f".format(it / 100.0) } ?: "—"
 

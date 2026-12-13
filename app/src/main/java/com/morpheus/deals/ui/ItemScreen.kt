@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,7 +56,9 @@ import com.morpheus.deals.data.AppState
 import com.morpheus.deals.data.Item
 import com.morpheus.deals.data.PendingMatch
 import com.morpheus.deals.data.Repo
+import com.morpheus.deals.data.StoreId
 import com.morpheus.deals.data.TrackedProduct
+import com.morpheus.deals.scrape.StoreSearch
 import com.morpheus.deals.work.AutoFinder
 import com.morpheus.deals.work.Checker
 
@@ -71,6 +74,7 @@ fun ItemScreen(state: AppState, itemId: String, pad: PaddingValues, onBack: () -
     var editing by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var unitsFor by remember { mutableStateOf<TrackedProduct?>(null) }
+    var browse by remember { mutableStateOf<StoreId?>(null) }
 
     // Opening an item checks every store on its own (weekly at most).
     LaunchedEffect(itemId) {
@@ -149,10 +153,15 @@ fun ItemScreen(state: AppState, itemId: String, pad: PaddingValues, onBack: () -
         if (itm.storeNotes.isNotEmpty()) {
             item { SectionLabel("Other stores") }
             items(itm.storeNotes.entries.toList(), key = { "note-" + it.key.name }) { (store, note) ->
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 6.dp)) {
-                    StoreDot(store, 11.dp, dim = true)
-                    Spacer(Modifier.width(10.dp))
-                    Text(note, style = Type.small, color = Palette.Faint)
+                GlassCard(glow = storeColors(store).first, strength = 0.6f, elevation = 6.dp, padding = PaddingValues(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StoreDot(store, 12.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(StoreId.live(store).label, style = Type.body.copy(fontWeight = FontWeight.SemiBold), color = Palette.Text, modifier = Modifier.weight(1f))
+                        GlassButton("Look myself", Icons.Filled.Search, { browse = store })
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(note.removeSuffix(" Tap Look myself.").removeSuffix(" Tap Look myself to double-check."), style = Type.small, color = Palette.Faint)
                 }
             }
         }
@@ -212,6 +221,23 @@ fun ItemScreen(state: AppState, itemId: String, pad: PaddingValues, onBack: () -
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { unitsFor = null }) { Text("Cancel") } },
+        )
+    }
+
+    browse?.let { store ->
+        val base = itm.products.firstOrNull { it.title.isNotBlank() }?.title ?: itm.name
+        val query = (StoreSearch.queryFrom(base.replace(Regex("(?i)\\bsizes?\\s*\\d{1,2}(\\s*[-–]\\s*\\d{1,2})?"), " ")) +
+            (itm.wantedSize?.let { " $it" } ?: "")).trim()
+        BrowseDialog(
+            startUrl = StoreSearch.browseUrl(store, query),
+            store = store,
+            onAdd = { url ->
+                val product = TrackedProduct(store = StoreId.fromUrl(url).takeIf { it != StoreId.OTHER } ?: store, url = url, variant = itm.wantedSize)
+                Repo.addProduct(itemId, product)
+                Checker.startRefreshAllFor(ctx, itemId, url)
+                browse = null
+            },
+            onClose = { browse = null },
         )
     }
 
@@ -439,7 +465,7 @@ private fun PackCountPrompt(item: Item, p: TrackedProduct) {
 @Composable
 private fun PendingRow(m: PendingMatch, onYes: () -> Unit, onNo: () -> Unit, onView: () -> Unit) {
     GlassCard(glow = Palette.Gold, strength = 0.8f, elevation = 10.dp, padding = PaddingValues(14.dp)) {
-        StoreTag(m.store, m.store.label, color = Palette.Text)
+        StoreTag(m.store, StoreId.live(m.store).label, color = Palette.Text)
         Spacer(Modifier.height(4.dp))
         Text(m.title, style = Type.small, color = Palette.Sub, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(10.dp))

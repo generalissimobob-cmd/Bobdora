@@ -43,7 +43,8 @@ class ScreensTest {
 
     private val napoleon = Location(id = "wn", store = StoreId.WALMART, name = "Napoleon", primary = true, cookies = "x=1", setupAt = now - 30 * hr)
     private val defiance = Location(id = "wd", store = StoreId.WALMART, name = "Defiance", cookies = "x=2", setupAt = now - 30 * hr)
-    private val targetD = Location(id = "td", store = StoreId.TARGET, name = "Defiance", primary = true)
+    private val targetD = Location(id = "td", store = StoreId.TARGET, name = "Online (target.com)", primary = true)
+    private val dollarGeneral = StoreId.customFrom("dollargeneral.com", true)!!.copy(label = "Dollar General", searchTemplate = "https://www.dollargeneral.com/search?q={q}")
     private val costco = Location(id = "co", store = StoreId.COSTCO, name = "Online (costco.com)", primary = true)
     private val chief = Location(id = "cn", store = StoreId.CHIEF, name = "Napoleon", primary = true)
     private val meijer = Location(id = "md", store = StoreId.MEIJER, name = "Defiance", primary = true)
@@ -59,7 +60,10 @@ class ScreensTest {
             TrackedProduct(id = "c4", store = StoreId.TARGET, locationId = "td", url = "u3", title = "Coca-Cola Soda - 24pk/12 fl oz Cans", priceCents = 1529, parsedUnits = 24, lastChecked = now - 3 * hr),
         ),
         pending = listOf(PendingMatch(id = "p1", store = StoreId.MEIJER, title = "Coca-Cola Original Taste Soda, 24 ct, 12 fl oz", url = "u4", score = 0.6)),
-        storeNotes = mapOf(StoreId.CHIEF to "Search isn't built for Chief yet. Share a product link from its site to add it."),
+        storeNotes = mapOf(
+            StoreId.CHIEF to "Chief's site search isn't supported here. Tap Look myself.",
+            dollarGeneral to "Not found in Dollar General's search results. Tap Look myself to double-check.",
+        ),
     )
     private val huggies5 = Item(
         id = "h5", name = "Huggies Size 5", unitLabel = "diaper", lastAutoSearch = now,
@@ -87,8 +91,9 @@ class ScreensTest {
 
     private val sample = AppState(
         items = listOf(huggies5, coke, huggies4, dew),
-        locations = listOf(costco, napoleon, defiance, meijer, chief, targetD),
+        locations = listOf(costco, napoleon, defiance, meijer, chief, targetD, Location(id = "dg", store = dollarGeneral, name = "Online", primary = true)),
         settings = Settings(lastFullCheck = now - 2 * hr, seedVersion = 99),
+        customStores = listOf(dollarGeneral),
     )
 
     @Before

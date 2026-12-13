@@ -3,22 +3,67 @@ package com.morpheus.deals.data
 import java.net.URI
 import java.util.UUID
 
-enum class StoreId(val label: String, val hosts: List<String>, val homeUrl: String) {
-    COSTCO("Costco", listOf("costco.com"), "https://www.costco.com/"),
-    WALMART("Walmart", listOf("walmart.com"), "https://www.walmart.com/"),
-    MEIJER("Meijer", listOf("meijer.com"), "https://www.meijer.com/"),
-    CHIEF("Chief", listOf("chiefmarkets.com"), "https://www.chiefmarkets.com/"),
-    TARGET("Target", listOf("target.com"), "https://www.target.com/"),
-    OTHER("Other", emptyList(), "");
+/**
+ * A store. Built-ins (Costco, Walmart, Meijer, Chief, Target) plus any you add on the Stores tab.
+ * Two StoreIds are the same store when their [name] (stable id) matches.
+ */
+data class StoreId(
+    /** Stable id: "COSTCO", or "custom:dollargeneral.com" for stores you add. */
+    val name: String,
+    val label: String,
+    val hosts: List<String>,
+    val homeUrl: String,
+    /** Compared by its online price only (no store locations). */
+    val onlineOnly: Boolean = false,
+    /** For added stores: the site's search address with {q} where the words go. */
+    val searchTemplate: String? = null,
+    val custom: Boolean = false,
+) {
+    override fun equals(other: Any?): Boolean = other is StoreId && other.name == name
+    override fun hashCode(): Int = name.hashCode()
+    override fun toString(): String = name
 
     companion object {
+        val COSTCO = StoreId("COSTCO", "Costco", listOf("costco.com"), "https://www.costco.com/", onlineOnly = true)
+        val WALMART = StoreId("WALMART", "Walmart", listOf("walmart.com"), "https://www.walmart.com/")
+        val MEIJER = StoreId("MEIJER", "Meijer", listOf("meijer.com"), "https://www.meijer.com/")
+        val CHIEF = StoreId("CHIEF", "Chief", listOf("chiefmarkets.com"), "https://www.chiefmarkets.com/")
+        val TARGET = StoreId("TARGET", "Target", listOf("target.com"), "https://www.target.com/", onlineOnly = true)
+        val OTHER = StoreId("OTHER", "Other", emptyList(), "")
+
+        val builtins = listOf(COSTCO, WALMART, MEIJER, CHIEF, TARGET)
+
+        /** Stores you added; kept in sync with the saved state by [Repo]. */
+        @Volatile
+        var customStores: List<StoreId> = emptyList()
+
+        /** Every store the app checks, in order. */
+        val main: List<StoreId> get() = builtins + customStores
+
+        fun valueOf(id: String): StoreId =
+            (builtins + OTHER).firstOrNull { it.name == id }
+                ?: customStores.firstOrNull { it.name == id }
+                ?: throw IllegalArgumentException("Unknown store $id")
+
+        /** The current version of a store (picks up a renamed or newly learned added store). */
+        fun live(s: StoreId): StoreId = main.firstOrNull { it == s } ?: s
+
+        fun hostOf(url: String): String =
+            runCatching { URI(url.trim()).host?.lowercase()?.removePrefix("www.") ?: "" }.getOrDefault("")
+
         fun fromUrl(url: String): StoreId {
-            val host = runCatching { URI(url.trim()).host?.lowercase() ?: "" }.getOrDefault("")
-            return entries.firstOrNull { s -> s.hosts.any { host == it || host.endsWith(".$it") } } ?: OTHER
+            val host = hostOf(url)
+            return main.firstOrNull { s -> s.hosts.any { host == it || host.endsWith(".$it") } } ?: OTHER
         }
 
-        /** Stores shown in the app, in priority order. */
-        val main = listOf(COSTCO, WALMART, MEIJER, CHIEF, TARGET)
+        /** A new added store from what you typed: "dollargeneral.com", "https://www.kroger.com/…". */
+        fun customFrom(input: String, onlineOnly: Boolean): StoreId? {
+            val raw = input.trim().let { if (it.startsWith("http")) it else "https://$it" }
+            val host = hostOf(raw).takeIf { it.contains('.') } ?: return null
+            val base = host.substringBeforeLast('.').substringAfterLast('.')
+            val label = base.replace('-', ' ').split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+            return StoreId("custom:$host", label, listOf(host), "https://www.$host/", onlineOnly = onlineOnly, custom = true)
+        }
     }
 }
 
@@ -162,6 +207,8 @@ data class AppState(
     val items: List<Item> = emptyList(),
     val locations: List<Location> = emptyList(),
     val settings: Settings = Settings(),
+    /** Stores you added on the Stores tab. */
+    val customStores: List<StoreId> = emptyList(),
 )
 
 fun newId(): String = UUID.randomUUID().toString().take(12)
@@ -174,7 +221,7 @@ fun defaultLocations(): List<Location> = listOf(
     Location(store = StoreId.MEIJER, name = "Defiance", primary = true),
     Location(store = StoreId.CHIEF, name = "Napoleon", primary = true),
     Location(store = StoreId.CHIEF, name = "Defiance"),
-    Location(store = StoreId.TARGET, name = "Defiance", primary = true),
+    Location(store = StoreId.TARGET, name = "Online (target.com)", primary = true),
 )
 
 /** Starter list: Huggies Size 4 and Size 5, Coke and Mountain Dew. */

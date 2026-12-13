@@ -21,12 +21,13 @@ object Repo {
             val loaded = runCatching {
                 if (f.exists()) JsonCodec.decode(f.readText()) else null
             }.getOrNull() ?: AppState()
+            StoreId.customStores = loaded.customStores
             _state.value = loaded
         }
         migrate()
     }
 
-    private const val SEED_VERSION = 3
+    private const val SEED_VERSION = 4
 
     private fun migrate() {
         val v = state.value.settings.seedVersion
@@ -59,6 +60,21 @@ object Repo {
                     )
                 })
             }
+            // v4: Target is online-only, like Costco: one "Online" location, one row per Target page.
+            if (v < 4) {
+                s = s.copy(
+                    locations = s.locations.filterNot { it.store == StoreId.TARGET } +
+                        Location(store = StoreId.TARGET, name = "Online (target.com)", primary = true),
+                    items = s.items.map { item ->
+                        val seen = mutableSetOf<String>()
+                        item.copy(products = item.products.mapNotNull { p ->
+                            if (p.store != StoreId.TARGET) return@mapNotNull p
+                            val key = p.url + "|" + p.variant
+                            if (!seen.add(key)) null else p.copy(locationId = null)
+                        })
+                    },
+                )
+            }
             s.copy(settings = s.settings.copy(seedVersion = SEED_VERSION))
         }
     }
@@ -70,7 +86,7 @@ object Repo {
      * every Walmart product gets a Napoleon row and a Defiance row so they compare side by side.
      */
     fun expandLocations() = update { s ->
-        val setUp = s.locations.filter { it.isSetUp }
+        val setUp = s.locations.filter { it.isSetUp && !StoreId.live(it.store).onlineOnly }
         val validIds = s.locations.map { it.id }.toSet()
         s.copy(items = s.items.map { item ->
             val out = mutableListOf<TrackedProduct>()
@@ -106,6 +122,7 @@ object Repo {
     fun update(change: (AppState) -> AppState) {
         synchronized(lock) {
             val next = change(_state.value)
+            StoreId.customStores = next.customStores
             _state.value = next
             file?.let { f ->
                 val tmp = File(f.parentFile, f.name + ".tmp")
@@ -146,4 +163,36 @@ object Repo {
         updateItem(itemId) { it.copy(products = it.products.filterNot { p -> p.id == productId }) }
 
     fun updateSettings(change: (Settings) -> Settings) = update { it.copy(settings = change(it.settings)) }
+
+    /** Adds a store from the Stores tab (and an "Online" location if it's online-only). */
+    fun addCustomStore(store: StoreId) = update { s ->
+        if (s.customStores.any { it == store } || StoreId.builtins.any { b -> b.hosts.any { it in store.hosts } }) s
+        else s.copy(
+            customStores = s.customStores + store,
+            locations = s.locations + if (store.onlineOnly) listOf(Location(store = store, name = "Online", primary = true)) else emptyList(),
+        )
+    }
+
+    /** Saves what the app learned about an added store (its real name, its search address). */
+    fun updateCustomStore(store: StoreId) = update { s ->
+        s.copy(
+            customStores = s.customStores.map { if (it == store) store else it },
+            items = s.items.map { i -> i.copy(products = i.products.map { p -> if (p.store == store) p.copy(store = store) else p }) },
+            locations = s.locations.map { if (it.store == store) it.copy(store = store) else it },
+        )
+    }
+
+    fun removeCustomStore(store: StoreId) = update { s ->
+        s.copy(
+            customStores = s.customStores.filterNot { it == store },
+            locations = s.locations.filterNot { it.store == store },
+            items = s.items.map { i ->
+                i.copy(
+                    products = i.products.filterNot { it.store == store },
+                    pending = i.pending.filterNot { it.store == store },
+                    storeNotes = i.storeNotes - store,
+                )
+            },
+        )
+    }
 }
