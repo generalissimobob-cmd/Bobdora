@@ -75,6 +75,22 @@ fun AppFrame(tab: Tab, onTab: (Tab) -> Unit, content: @Composable (PaddingValues
         AuroraBackground()
         val insets = WindowInsets.systemBars.asPaddingValues()
         content(PaddingValues(top = insets.calculateTopPadding() + 10.dp, bottom = insets.calculateBottomPadding() + 112.dp))
+        // Fade the list out behind the floating bar.
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(insets.calculateBottomPadding() + 150.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Palette.Void.copy(alpha = 0.85f), Palette.Void))),
+        )
+        // Same for the status bar area at the top.
+        Box(
+            Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(insets.calculateTopPadding() + 8.dp)
+                .background(Brush.verticalGradient(listOf(Palette.Void.copy(alpha = 0.9f), Color.Transparent))),
+        )
         GlassNavBar(
             tab, onTab,
             Modifier
