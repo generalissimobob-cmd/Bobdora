@@ -1,0 +1,30 @@
+name: Probe store pages
+on:
+  push:
+    branches: [probe]
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Run probe
+        continue-on-error: true
+        run: |
+          cd probe
+          npm init -y >/dev/null
+          npm i playwright@1.49.1 >/dev/null 2>&1
+          npx playwright install --with-deps chromium >/dev/null 2>&1
+          node probe.mjs > out.log 2>&1 || true
+          mkdir -p out && cp out.log out/
+      - name: Publish results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir /tmp/res && cp -r probe/out/* /tmp/res/ 2>/dev/null || true
+          cd /tmp/res && git init -q && git checkout -q -b probe-out && git add . && git -c user.name=ci -c user.email=ci@local commit -qm "probe ${{ github.run_number }}" && \
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" probe-out
