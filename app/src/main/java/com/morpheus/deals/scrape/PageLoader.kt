@@ -8,6 +8,9 @@ import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -38,6 +41,8 @@ data class PageResult(
     val selectResult: String? = null,
     /** The product heading(s) as shown right now (updates after a size is picked). */
     val heading: String = "",
+    /** How long we waited for results to appear, for the search tester. */
+    val waited: String? = null,
     /** All page text including collapsed/hidden sections (specs tabs, accordions). */
     val fullText: String = "",
 ) {
@@ -58,10 +63,12 @@ class PageLoader(private val context: Context) {
         url: String, settleMs: Long = 6000, timeoutMs: Long = 75_000, select: String? = null,
         /** Scroll down first so search results that load as you scroll are there. */
         scroll: Boolean = false,
+        /** JS that counts what we're waiting for (e.g. product links); polled until it shows up and settles. */
+        waitFor: String? = null,
     ): PageResult =
         try {
             withContext(Dispatchers.Main) {
-                withTimeout(timeoutMs) { loadInner(url, settleMs, select, scroll) }
+                withTimeout(timeoutMs) { loadInner(url, settleMs, select, scroll, waitFor) }
             }
         } catch (e: TimeoutCancellationException) {
             PageResult(url, error = "Page took too long to load")
@@ -70,21 +77,39 @@ class PageLoader(private val context: Context) {
         }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun loadInner(url: String, settleMs: Long, select: String?, scroll: Boolean): PageResult =
+    private suspend fun loadInner(url: String, settleMs: Long, select: String?, scroll: Boolean, waitFor: String?): PageResult =
         suspendCancellableCoroutine { cont ->
             val handler = Handler(Looper.getMainLooper())
-            val wv = WebView(context.applicationContext)
+            val parent = host
+            val wv = WebView(parent?.context ?: context.applicationContext)
             configure(wv)
+            wv.settings.offscreenPreRaster = true
+            wv.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            wv.setOnTouchListener { _, _ -> true }
+            if (parent != null) {
+                // Full-size, behind the app's own (opaque) screen: the site thinks it's on screen and
+                // builds everything it would for you, including results that only load when visible.
+                parent.addView(wv, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            } else {
+                // No window (background check): still give it a real phone-sized screen.
+                val dm = context.resources.displayMetrics
+                val w = dm.widthPixels.takeIf { it > 0 } ?: 1080
+                val h = dm.heightPixels.takeIf { it > 0 } ?: 2400
+                wv.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
+                wv.layout(0, 0, w, h)
+            }
             var finished = false
             var grab: Runnable? = null
+            var waitLog: String? = null
 
             fun finish(result: PageResult) {
                 if (finished) return
                 finished = true
                 grab?.let { handler.removeCallbacks(it) }
                 wv.stopLoading()
+                (wv.parent as? ViewGroup)?.removeView(wv)
                 wv.destroy()
-                if (cont.isActive) cont.resume(result)
+                if (cont.isActive) cont.resume(result.copy(waited = waitLog))
             }
 
             var selectResult: String? = null
@@ -111,16 +136,46 @@ class PageLoader(private val context: Context) {
             val grabber = Runnable {
                 if (finished || started) return@Runnable
                 started = true
-                when {
-                    select != null -> trySelect(true)
-                    scroll -> {
-                        wv.evaluateJavascript("window.scrollTo(0, document.body.scrollHeight / 2)", null)
-                        handler.postDelayed({
-                            if (!finished) wv.evaluateJavascript("window.scrollTo(0, document.body.scrollHeight)", null)
-                            handler.postDelayed({ grabNow() }, 2200)
-                        }, 1600)
+                fun afterReady() {
+                    when {
+                        select != null -> trySelect(true)
+                        scroll -> {
+                            wv.evaluateJavascript("window.scrollTo(0, document.body.scrollHeight / 2)", null)
+                            handler.postDelayed({
+                                if (!finished) wv.evaluateJavascript("window.scrollTo(0, document.body.scrollHeight)", null)
+                                handler.postDelayed({ grabNow() }, 2200)
+                            }, 1600)
+                        }
+                        else -> grabNow()
                     }
-                    else -> grabNow()
+                }
+                if (waitFor == null) {
+                    afterReady()
+                } else {
+                    // Check every second until results show up and stop changing (max ~20s).
+                    var last = -1
+                    var tries = 0
+                    val counts = mutableListOf<Int>()
+                    fun poll() {
+                        if (finished) return
+                        wv.evaluateJavascript(waitFor) { raw ->
+                            if (finished) return@evaluateJavascript
+                            val n = raw?.trim('"')?.toDoubleOrNull()?.toInt() ?: 0
+                            counts += n
+                            tries++
+                            // Nudge the page each second so "load as you scroll" lists keep loading.
+                            wv.evaluateJavascript("window.scrollBy(0, Math.max(400, window.innerHeight * 0.8))", null)
+                            if ((n > 0 && n == last && tries >= 3) || tries >= 20) {
+                                waitLog = "waited ${tries}s, counts=$counts"
+                                wv.evaluateJavascript("window.scrollTo(0, 0)", null)
+                                afterReady()
+                            } else {
+                                last = n
+                                handler.postDelayed({ poll() }, 1000)
+                            }
+                        }
+                    }
+                    poll()
                 }
             }
             grab = grabber
@@ -198,6 +253,23 @@ class PageLoader(private val context: Context) {
     }
 
     companion object {
+        /** The open app's window, when there is one (set by MainActivity). */
+        @Volatile
+        var host: ViewGroup? = null
+
+        /** Counts links that look like product pages on the page right now. */
+        const val COUNT_PRODUCTS_JS = """
+(function(){
+  var rx = /\/(product|products|p|ip|dp|item|pd)\/|\d{5,}/i;
+  var n = 0, as = document.querySelectorAll('a[href],[data-href],[data-url],[data-product-url]');
+  for (var i = 0; i < as.length; i++) {
+    var h = as[i].href || as[i].getAttribute('data-href') || as[i].getAttribute('data-url') || as[i].getAttribute('data-product-url') || '';
+    if (rx.test(h) && h.indexOf(location.host) >= 0) n++;
+  }
+  return n;
+})()
+"""
+
         /**
          * Finds and taps the size on the page: a "Size 5" button/radio/option, an aria-label,
          * a <select>, or a "5" button inside a "Size" group. Can open a size dropdown first.
@@ -307,6 +379,12 @@ class PageLoader(private val context: Context) {
       var img = a.querySelector('img');
       var label = ((a.innerText || a.getAttribute('aria-label') || a.title || (img && img.alt) || '') + '').trim().slice(0, 240);
       return [a.href, label, card(a)];
+    });
+    [].slice.call(document.querySelectorAll('[data-href],[data-url],[data-product-url]')).slice(0, 300).forEach(function(e){
+      var h = e.getAttribute('data-href') || e.getAttribute('data-url') || e.getAttribute('data-product-url');
+      if (!h) return;
+      try { h = new URL(h, location.href).href; } catch (x) { return; }
+      links.push([h, ((e.innerText || e.getAttribute('aria-label') || '') + '').trim().slice(0, 240), card(e)]);
     });
     var searchForm = '';
     var inputs = document.querySelectorAll('form input[type=search], form input[name=q], form input[name=query], form input[name=search], form input[name=text], form input[name=keyword], form input[name=k], form input[name=searchTerm], form input[name=Ntt], form input[name=term]');

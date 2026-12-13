@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -50,6 +51,7 @@ import com.morpheus.deals.scrape.Extracted
 import com.morpheus.deals.scrape.Extractor
 import com.morpheus.deals.scrape.PageLoader
 import com.morpheus.deals.scrape.PageResult
+import com.morpheus.deals.scrape.StoreSearch
 import com.morpheus.deals.update.Updater
 import com.morpheus.deals.work.Checker
 import com.morpheus.deals.work.DailyCheckWorker
@@ -148,6 +150,8 @@ fun MoreScreen(state: AppState, pad: PaddingValues, onTrack: (String) -> Unit) {
             }
         }
 
+        item { SearchTester(state) }
+
         item {
             GlassCard(glow = Palette.Violet) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -204,6 +208,60 @@ fun MoreScreen(state: AppState, pad: PaddingValues, onTrack: (String) -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** Runs one store's search exactly like the automatic search does, and shows what it saw. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchTester(state: AppState) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var store by remember { mutableStateOf(StoreId.MEIJER) }
+    var query by remember { mutableStateOf("Coca Cola") }
+    var running by remember { mutableStateOf(false) }
+    var report by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    GlassCard(glow = Palette.Cyan) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Search, null, tint = Palette.Cyan, modifier = Modifier.size(20.dp))
+            Text("  Test a store search", style = Type.title, color = Palette.Text)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text("Runs the same search the app does on its own and shows everything it saw.", style = Type.small, color = Palette.Sub)
+        Spacer(Modifier.height(10.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            (StoreId.builtins + state.customStores).forEach { s ->
+                if (s == store) GlowButton(s.label, null, { store = s }, brush = TealBrush, glow = Palette.Teal, textColor = androidx.compose.ui.graphics.Color(0xFF00281F))
+                else GlassButton(s.label, null, { store = s })
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Search for") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GlowButton(if (running) "Searching… (up to 30s)" else "Run search", Icons.Filled.Search, {
+                running = true
+                report = emptyList()
+                scope.launch {
+                    val lines = mutableListOf<String>()
+                    val r = StoreSearch.find(ctx, store, query.trim(), query.trim(), lines)
+                    r.onFailure { lines += "Result: ${it.message}" }
+                    r.onSuccess { lines += "Result: ${it.size} candidate(s)" }
+                    report = lines
+                    running = false
+                }
+            }, enabled = !running && query.isNotBlank(), brush = TealBrush, glow = Palette.Teal, textColor = androidx.compose.ui.graphics.Color(0xFF00281F))
+            Spacer(Modifier.width(8.dp))
+            if (report.isNotEmpty()) TextButton(onClick = {
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString("Morpheus Deals ${BuildConfig.VERSION_NAME} search report\n" + report.joinToString("\n")))
+            }) { Text("Copy report") }
+        }
+        if (report.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            report.forEach { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = Palette.Sub) }
         }
     }
 }

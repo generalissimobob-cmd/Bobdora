@@ -34,6 +34,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Lets the page reader run its hidden browser full-size inside this window while the app is open.
+        com.morpheus.deals.scrape.PageLoader.host = findViewById(android.R.id.content)
+    }
+
+    override fun onPause() {
+        com.morpheus.deals.scrape.PageLoader.host = null
+        super.onPause()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handle(intent)

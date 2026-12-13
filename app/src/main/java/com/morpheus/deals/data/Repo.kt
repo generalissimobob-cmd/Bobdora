@@ -27,7 +27,7 @@ object Repo {
         migrate()
     }
 
-    private const val SEED_VERSION = 4
+    private const val SEED_VERSION = 5
 
     private fun migrate() {
         val v = state.value.settings.seedVersion
@@ -74,6 +74,10 @@ object Repo {
                         })
                     },
                 )
+            }
+            // v5: search reading got fixed, so re-search every store that came up empty.
+            if (v < 5) {
+                s = s.copy(items = s.items.map { if (it.storeNotes.isNotEmpty()) it.copy(lastAutoSearch = 0) else it })
             }
             s.copy(settings = s.settings.copy(seedVersion = SEED_VERSION))
         }
