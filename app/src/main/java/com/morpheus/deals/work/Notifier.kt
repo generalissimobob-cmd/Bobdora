@@ -16,6 +16,7 @@ import com.morpheus.deals.data.Item
 import com.morpheus.deals.data.TrackedProduct
 import com.morpheus.deals.ui.money
 import com.morpheus.deals.ui.perUnit
+import com.morpheus.deals.ui.storeLabel
 
 object Notifier {
     private const val DEALS = "deals"
@@ -28,7 +29,7 @@ object Notifier {
     }
 
     fun deal(context: Context, item: Item, p: TrackedProduct) {
-        val title = "${item.name}: ${p.dealLabel ?: "deal"} at ${p.store.label}"
+        val title = "${item.name}: ${p.dealLabel ?: "deal"} at ${storeLabel(p)}"
         val text = buildString {
             append(money(p.priceCents))
             p.unitCents?.let { append(" (${perUnit(it)}/${item.unitLabel})") }

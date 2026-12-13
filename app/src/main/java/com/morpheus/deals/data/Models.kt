@@ -28,7 +28,12 @@ data class Location(
     val store: StoreId,
     val name: String,
     val primary: Boolean = false,
-)
+    /** The store website's cookies saved right after you picked this store there ("Set up"). */
+    val cookies: String? = null,
+    val setupAt: Long = 0,
+) {
+    val isSetUp: Boolean get() = !cookies.isNullOrBlank()
+}
 
 data class PricePoint(val time: Long, val priceCents: Int)
 
@@ -37,7 +42,13 @@ data class TrackedProduct(
     val id: String = newId(),
     val store: StoreId,
     val url: String,
+    /** Size/option to read on multi-size pages, e.g. "Size 5". */
+    val variant: String? = null,
+    /** Which saved location this row is checked for (null = whatever store the website has selected). */
+    val locationId: String? = null,
     val title: String = "",
+    /** Where the price came from, shown on the card so a wrong price is easy to spot. */
+    val priceSource: String? = null,
     val priceCents: Int? = null,
     val regularCents: Int? = null,
     val parsedUnits: Int? = null,
@@ -112,6 +123,7 @@ data class Settings(
     val updateUrl: String = "",
     val checkHour: Int = 7,
     val lastFullCheck: Long = 0,
+    val seedVersion: Int = 0,
 )
 
 data class AppState(
@@ -122,9 +134,39 @@ data class AppState(
 
 fun newId(): String = UUID.randomUUID().toString().take(12)
 
+/** Napoleon first; anything not in Napoleon is Defiance. Costco prices are online-only. */
 fun defaultLocations(): List<Location> = listOf(
     Location(store = StoreId.COSTCO, name = "Online (costco.com)", primary = true),
-    Location(store = StoreId.COSTCO, name = "Perrysburg"),
     Location(store = StoreId.WALMART, name = "Napoleon", primary = true),
     Location(store = StoreId.WALMART, name = "Defiance"),
+    Location(store = StoreId.MEIJER, name = "Defiance", primary = true),
+    Location(store = StoreId.CHIEF, name = "Napoleon", primary = true),
+    Location(store = StoreId.CHIEF, name = "Defiance"),
+    Location(store = StoreId.TARGET, name = "Defiance", primary = true),
+)
+
+/** Starter list: Huggies Size 4 and Size 5, Coke and Mountain Dew. */
+fun starterItems(): List<Item> = listOf(
+    Item(
+        name = "Huggies Size 4", unitLabel = "diaper",
+        products = listOf(TrackedProduct(store = StoreId.COSTCO, url = "https://www.costco.com/p/-/1914462", variant = "Size 4")),
+    ),
+    Item(
+        name = "Huggies Size 5", unitLabel = "diaper",
+        products = listOf(TrackedProduct(store = StoreId.COSTCO, url = "https://www.costco.com/p/-/1914462", variant = "Size 5")),
+    ),
+    Item(
+        name = "Coke 12 oz cans", unitLabel = "can",
+        products = listOf(
+            TrackedProduct(store = StoreId.WALMART, url = "https://www.walmart.com/ip/10535216", parsedUnits = 24),
+            TrackedProduct(store = StoreId.COSTCO, url = "https://www.costco.com/p/-/854330", parsedUnits = 35),
+            TrackedProduct(store = StoreId.TARGET, url = "https://www.target.com/p/-/A-13219265", parsedUnits = 24),
+        ),
+    ),
+    Item(
+        name = "Mountain Dew 12 oz cans", unitLabel = "can",
+        products = listOf(
+            TrackedProduct(store = StoreId.WALMART, url = "https://www.walmart.com/ip/17787301", parsedUnits = 24),
+        ),
+    ),
 )

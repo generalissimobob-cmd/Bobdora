@@ -86,14 +86,14 @@ private fun DealCard(item: Item, onClick: () -> Unit) {
     ) {
         Column(Modifier.padding(16.dp)) {
             Text(item.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text("${top.store.label} · ${money(top.priceCents)}" +
+            Text("${storeLabel(top)} · ${money(top.priceCents)}" +
                 (top.unitCents?.let { " · ${perUnit(it)}/${item.unitLabel}" } ?: ""))
             top.dealLabel?.let { Text(it, fontWeight = FontWeight.SemiBold) }
             top.saleEnds?.let { Text("Ends $it", style = MaterialTheme.typography.bodySmall) }
             val best = item.best
             if (best != null && best.id != top.id) {
                 Text(
-                    "Cheapest per ${item.unitLabel} right now: ${best.store.label} at ${best.unitCents?.let(::perUnit)}",
+                    "Cheapest per ${item.unitLabel} right now: ${storeLabel(best)} at ${best.unitCents?.let(::perUnit)}",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -127,7 +127,7 @@ fun ItemsScreen(state: AppState, onOpen: (String) -> Unit, onAddLink: (String) -
                     Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     val best = item.best
                     Text(
-                        if (best != null) "Best: ${best.store.label} · ${money(best.priceCents)} · ${best.unitCents?.let(::perUnit)}/${item.unitLabel}"
+                        if (best != null) "Best: ${storeLabel(best)} · ${money(best.priceCents)} · ${best.unitCents?.let(::perUnit)}/${item.unitLabel}"
                         else "No price yet",
                     )
                     val stores = item.products.map { it.store.label }.distinct().joinToString(", ")
@@ -168,6 +168,7 @@ fun AddProductDialog(url: String, items: List<Item>, onDone: (String?) -> Unit) 
     val store = StoreId.fromUrl(url)
     var target by remember { mutableStateOf<String?>(null) } // null = new item
     var name by remember { mutableStateOf("") }
+    var size by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = { onDone(null) },
@@ -178,6 +179,11 @@ fun AddProductDialog(url: String, items: List<Item>, onDone: (String?) -> Unit) 
                 if (store == StoreId.OTHER) {
                     Text("This store isn't one of the built-in ones. The app will still try to read its price.", style = MaterialTheme.typography.bodySmall)
                 }
+                OutlinedTextField(
+                    value = size, onValueChange = { size = it },
+                    label = { Text("Size, if the page has several (e.g. Size 5)") },
+                    singleLine = true,
+                )
                 Spacer(Modifier.padding(6.dp))
                 Text("Add to:", fontWeight = FontWeight.SemiBold)
                 Row(
@@ -207,7 +213,7 @@ fun AddProductDialog(url: String, items: List<Item>, onDone: (String?) -> Unit) 
         },
         confirmButton = {
             TextButton(onClick = {
-                val product = TrackedProduct(store = store, url = url)
+                val product = TrackedProduct(store = store, url = url, variant = size.trim().ifBlank { null })
                 val existing = target
                 val itemId = if (existing == null) {
                     val item = Item(name = name.trim().ifBlank { Checker.NEW_ITEM }, products = listOf(product))
@@ -217,7 +223,7 @@ fun AddProductDialog(url: String, items: List<Item>, onDone: (String?) -> Unit) 
                     Repo.addProduct(existing, product)
                     existing
                 }
-                Checker.startRefresh(ctx, itemId, product.id, nameNewItem = existing == null)
+                Checker.startRefreshAllFor(ctx, itemId, url, nameNewItem = existing == null)
                 onDone(itemId)
             }) { Text("Add") }
         },

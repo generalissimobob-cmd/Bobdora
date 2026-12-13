@@ -1,12 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A price tag with a crescent moon (Morpheus) -->
+<!-- Morpheus family icon: big bold M, with a small price-tag hole for Deals -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
     <path android:fillColor="#F5C542"
-        android:pathData="M34,36 L58,36 L78,56 L58,76 L34,76 Z" />
+        android:pathData="M27,79 L27,29 L40,29 L54,51 L68,29 L81,29 L81,79 L69,79 L69,50 L56.5,69 L51.5,69 L39,50 L39,79 Z" />
     <path android:fillColor="#1B1F3B"
-        android:pathData="M44,48 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
-    <path android:fillColor="#1B1F3B"
-        android:pathData="M60,50 A9,9 0 1,0 60,68 A7,7 0 1,1 60,50 Z" />
+        android:pathData="M75,35 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0" />
 </vector>

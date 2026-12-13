@@ -17,6 +17,8 @@ data class Extracted(
     val upc: String?,
     val debug: List<String>,
     val window: String,
+    val priceSource: String?,
+    val variantMissing: Boolean = false,
 )
 
 /**
@@ -40,23 +42,39 @@ object Extractor {
     private val anyPriceRx = Regex(D)
     private val strongSaleRx = Regex("""\b(Rollback|Clearance|Instant Savings|Manufacturer's Savings|Member Savings|mPerks)\b""")
 
-    fun extract(store: StoreId, page: PageResult): Extracted {
+    fun extract(store: StoreId, page: PageResult, variant: String? = null): Extracted {
         val dbg = mutableListOf<String>()
+        val v = variant?.trim()?.takeIf { it.isNotEmpty() }
+        val vRx = v?.let { Regex("""(?i)\b""" + Regex.escape(it).replace(" ", "\\E\\s*\\Q") + """\b(?![\d.])""") }
 
         // 1. JSON-LD
         val products = mutableListOf<JSONObject>()
         page.ld.forEach { raw ->
             runCatching { findProducts(JSONTokener(raw.trim()).nextValue(), products) }
         }
-        val ldProduct = products.firstOrNull { offerPrice(it.opt("offers")) != null } ?: products.firstOrNull()
+        val ldProduct = products.firstOrNull { offerPrices(it.opt("offers")).isNotEmpty() } ?: products.firstOrNull()
         val ldName = ldProduct?.optString("name")?.takeIf { it.isNotBlank() }
-        val ldPrice = ldProduct?.let { offerPrice(it.opt("offers")) }
+        var ldPrice: Int? = null
+        var source: String? = null
+        if (vRx != null) {
+            // A product/variant whose name mentions the size, or an offer that mentions it.
+            val variantProduct = products.firstOrNull { vRx.containsMatchIn(it.optString("name")) && offerPrices(it.opt("offers")).isNotEmpty() }
+            val fromVariant = variantProduct?.let { offerPrices(it.opt("offers")).minOrNull() }
+            val fromOffer = products.asSequence().flatMap { offerObjects(it.opt("offers")) }
+                .firstOrNull { vRx.containsMatchIn(it.toString()) }?.let { singlePrice(it) }
+            ldPrice = fromVariant ?: fromOffer
+            if (ldPrice != null) source = "Product data for $v"
+        } else if (ldProduct != null) {
+            val all = offerPrices(ldProduct.opt("offers")).distinct()
+            ldPrice = all.minOrNull()
+            if (ldPrice != null) source = if (all.size > 1) "Lowest of ${all.size} options — set a size if this page has several" else "Product data"
+        }
         val upc = ldProduct?.let { p ->
             listOf("gtin12", "gtin13", "gtin14", "gtin", "gtin8", "upc").firstNotNullOfOrNull { k ->
                 p.optString(k).takeIf { it.isNotBlank() }
             }
         } ?: page.metas.entries.firstOrNull { it.key.contains("gtin", true) || it.key.contains("upc", true) }?.value
-        dbg += "JSON-LD products: ${products.size}, price: ${ldPrice?.let(::fmt) ?: "none"}"
+        dbg += "JSON-LD products: ${products.size}, price: ${ldPrice?.let(::fmt) ?: "none"}" + (v?.let { " (looking for $it)" } ?: "")
 
         val title = ldName ?: cleanTitle(page.title)
 
@@ -80,30 +98,52 @@ object Extractor {
             ?.value?.let { money(it) }
         dbg += "Meta price: ${metaPrice?.let(::fmt) ?: "none"}"
 
-        // Decide the price you'd pay
-        var price: Int? = when (store) {
-            StoreId.COSTCO -> yourPrice ?: ldPrice ?: onlinePrice ?: metaPrice
-            StoreId.WALMART -> nowPrice ?: ldPrice ?: metaPrice
-            else -> ldPrice ?: nowPrice ?: metaPrice
+        // Size-specific price in the page text, e.g. "Size 5 ... $49.99"
+        val variantTextPrice = vRx?.let { rx ->
+            rx.findAll(page.text).mapNotNull { m ->
+                val after = page.text.substring(m.range.last + 1, minOf(page.text.length, m.range.last + 120))
+                anyPriceRx.find(after)?.money()
+            }.firstOrNull()
         }
-        if (price == null) price = anyPriceRx.find(window)?.money()
+        dbg += "Size text price: ${variantTextPrice?.let(::fmt) ?: "none"}"
+
+        // Decide the price you'd pay
+        var price: Int?
+        if (v != null) {
+            // With a size set, only trust prices tied to that size.
+            price = ldPrice ?: variantTextPrice
+            if (price != null && source == null) source = "Page text next to \"$v\""
+        } else {
+            val (pp, src) = when (store) {
+                StoreId.COSTCO -> pick(yourPrice to "\"Your Price\"", ldPrice to source, onlinePrice to "\"Online Price\"", metaPrice to "Price tag data")
+                StoreId.WALMART -> pick(nowPrice to "\"Now/Current price\"", ldPrice to source, metaPrice to "Price tag data")
+                else -> pick(ldPrice to source, nowPrice to "\"Now/Price\" text", metaPrice to "Price tag data")
+            }
+            price = pp
+            source = src
+            if (price == null) {
+                price = anyPriceRx.find(window)?.money()
+                if (price != null) source = "First price near the product name (less reliable)"
+            }
+        }
 
         val listed = price
         var regular: Int? = wasPrice ?: if (onlinePrice != null && listed != null && onlinePrice > listed) onlinePrice else null
         val discount = offAmt ?: lessAmt ?: saveAmt
 
-        // Costco-style "$7 OFF" with no separate "Your Price": listed price is before the discount.
-        if (discount != null && price != null && regular == null && yourPrice == null && discount < price) {
+        // Costco-style "$7 OFF": only applied when the sale dates are visible too,
+        // so an unrelated promo on the page can't lower the price.
+        if (discount != null && ends != null && price != null && regular == null && yourPrice == null && discount < price) {
             regular = price
             price -= discount
             dbg += "Applied discount ${fmt(discount)} to listed price"
         }
         if (regular != null && price != null && regular <= price) regular = null
 
-        val onSale = price != null && (regular != null || discount != null || pct != null || strong != null)
+        val onSale = price != null && (regular != null || (discount != null && ends != null) || pct != null || strong != null)
         val saleText = when {
             !onSale -> null
-            discount != null -> "${fmt(discount)} off"
+            discount != null && ends != null -> "${fmt(discount)} off"
             strong != null && regular != null -> "$strong — was ${fmt(regular)}"
             regular != null -> "Was ${fmt(regular)}"
             pct != null -> "$pct% off"
@@ -117,11 +157,23 @@ object Extractor {
             onSale = onSale,
             saleText = saleText,
             saleEnds = if (onSale) ends else null,
-            units = Units.parse(title),
+            units = variantUnits(page.text, v) ?: if (v == null) Units.parse(title) else null,
             upc = upc,
-            debug = dbg,
+            debug = dbg + "Price source: ${source ?: "none"}",
             window = window.take(1500),
+            priceSource = source,
+            variantMissing = v != null && price == null,
         )
+    }
+
+    private fun pick(vararg options: Pair<Int?, String?>): Pair<Int?, String?> =
+        options.firstOrNull { it.first != null } ?: (null to null)
+
+    /** Costco lists counts like "Size 5 - Total Quantity156 Count(s)". */
+    private fun variantUnits(text: String, v: String?): Int? {
+        if (v == null) return null
+        val rx = Regex("""(?i)""" + Regex.escape(v) + """\s*-?\s*Total\s+Quantity\s*(\d{1,4})""")
+        return rx.find(text)?.groupValues?.get(1)?.toIntOrNull()
     }
 
     // ---------- helpers ----------
@@ -144,14 +196,17 @@ object Extractor {
         }
     }
 
-    private fun offerPrice(o: Any?): Int? = when (o) {
-        is JSONArray -> (0 until o.length()).mapNotNull { offerPrice(o.opt(it)) }.minOrNull()
-        is JSONObject -> money(o.optString("price"))
-            ?: money(o.optString("lowPrice"))
-            ?: o.optJSONObject("priceSpecification")?.let { money(it.optString("price")) }
-            ?: o.opt("offers")?.let { offerPrice(it) }
-        else -> null
+    private fun offerObjects(o: Any?): List<JSONObject> = when (o) {
+        is JSONArray -> (0 until o.length()).flatMap { offerObjects(o.opt(it)) }
+        is JSONObject -> listOf(o) + (o.opt("offers")?.let { offerObjects(it) } ?: emptyList())
+        else -> emptyList()
     }
+
+    private fun singlePrice(o: JSONObject): Int? = money(o.optString("price"))
+        ?: money(o.optString("lowPrice"))
+        ?: o.optJSONObject("priceSpecification")?.let { money(it.optString("price")) }
+
+    private fun offerPrices(o: Any?): List<Int> = offerObjects(o).mapNotNull { singlePrice(it) }
 
     private fun windowAround(text: String, title: String): String {
         val key = title.take(28)

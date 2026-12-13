@@ -1,6 +1,8 @@
 package com.morpheus.deals.work
 
 import android.content.Context
+import android.webkit.CookieManager
+import com.morpheus.deals.data.StoreId
 import com.morpheus.deals.data.PricePoint
 import com.morpheus.deals.data.Repo
 import com.morpheus.deals.data.TrackedProduct
@@ -14,10 +16,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** Reads product pages, saves prices, and sends alerts for new deals. */
 object Checker {
     private val mutex = Mutex()
+    /** One page load at a time, so one location's store cookies never leak into another's check. */
+    private val loadMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Status text while a full check is running (null when idle). */
@@ -60,6 +65,26 @@ object Checker {
 
     const val NEW_ITEM = "New item"
 
+    /** After adding a product: make its per-location rows, then check them all. */
+    fun startRefreshAllFor(context: Context, itemId: String, url: String, nameNewItem: Boolean = false) {
+        Repo.expandLocations()
+        Repo.item(itemId)?.products?.filter { it.url == url }?.forEach {
+            startRefresh(context, itemId, it.id, nameNewItem)
+        }
+    }
+
+    /** Puts a saved location's store cookies back so the website shows that store's prices. */
+    fun applyCookies(store: StoreId, snapshot: String) {
+        val cm = CookieManager.getInstance()
+        val domain = "." + (store.hosts.firstOrNull() ?: return)
+        snapshot.split(";").map { it.trim() }.filter { it.contains('=') }.forEach { kv ->
+            cm.setCookie(store.homeUrl, "$kv; Domain=$domain; Path=/")
+        }
+        cm.flush()
+    }
+
+    fun captureCookies(store: StoreId): String? = CookieManager.getInstance().getCookie(store.homeUrl)
+
     private fun shortName(title: String): String {
         val q = StoreSearch.queryFrom(title)
         return (if (q.length >= 6) q else title).take(40)
@@ -80,18 +105,24 @@ object Checker {
 
     suspend fun refreshProduct(context: Context, itemId: String, productId: String): TrackedProduct? {
         val p = Repo.product(itemId, productId) ?: return null
-        val page = PageLoader(context).load(p.url)
+        val location = p.locationId?.let { id -> Repo.state.value.locations.firstOrNull { it.id == id } }
+        val page = loadMutex.withLock {
+            location?.cookies?.let { withContext(Dispatchers.Main) { applyCookies(p.store, it) } }
+            PageLoader(context).load(p.url)
+        }
         val now = System.currentTimeMillis()
 
         val updated: TrackedProduct = if (page.error != null) {
             p.copy(lastChecked = now, error = page.error)
         } else {
-            val e = Extractor.extract(p.store, page)
+            val e = Extractor.extract(p.store, page, p.variant)
             if (e.priceCents == null) {
                 p.copy(
                     lastChecked = now,
                     title = e.title.ifBlank { p.title },
-                    error = "Couldn't find a price on the page (you may need to sign in or pick a store/size)",
+                    priceSource = null,
+                    error = if (e.variantMissing) "Couldn't find the ${p.variant} price on the page. Open it to check, or tap Size to change it."
+                    else "Couldn't find a price on the page (you may need to sign in or pick a store/size)",
                 )
             } else {
                 val last = p.history.lastOrNull()
@@ -103,6 +134,7 @@ object Checker {
                     priceCents = e.priceCents,
                     regularCents = e.regularCents,
                     parsedUnits = e.units ?: p.parsedUnits,
+                    priceSource = e.priceSource,
                     onSale = e.onSale,
                     saleText = e.saleText,
                     saleEnds = e.saleEnds,
@@ -119,6 +151,7 @@ object Checker {
 
     /** Checks everything, then alerts once per new deal. */
     suspend fun checkAll(context: Context): Int = mutex.withLock {
+        Repo.expandLocations()
         val items = Repo.state.value.items
         val total = items.sumOf { it.products.size }
         var checked = 0

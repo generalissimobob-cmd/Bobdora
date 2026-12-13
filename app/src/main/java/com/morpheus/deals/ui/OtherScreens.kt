@@ -68,26 +68,32 @@ import kotlinx.coroutines.launch
 @Composable
 fun StoresScreen(state: AppState) {
     var site by remember { mutableStateOf<StoreId?>(null) }
+    var setupFor by remember { mutableStateOf<Location?>(null) }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             ScreenHeader("Stores", "Home ZIP 43527")
             Text(
-                "Tap Open site to sign in and pick your store on each website. The daily check uses the same " +
-                    "sign-in and store choice, so prices match the store you picked there.",
+                "Open site: sign in (Costco may need it). Set up: pick that location's store on the website, " +
+                    "then tap Save. Every set-up location gets its own price row, so Walmart Napoleon and " +
+                    "Walmart Defiance compare side by side.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
         StoreId.main.forEach { store ->
             item(key = store.name) {
-                StoreCard(store, state.locations.filter { it.store == store }, onOpen = { site = store })
+                StoreCard(
+                    store, state.locations.filter { it.store == store },
+                    onOpen = { site = store }, onSetup = { setupFor = it },
+                )
             }
         }
     }
-    site?.let { s -> SiteDialog(store = s, onClose = { site = null }) }
+    site?.let { s -> SiteDialog(store = s, location = null, onClose = { site = null }) }
+    setupFor?.let { loc -> SiteDialog(store = loc.store, location = loc, onClose = { setupFor = null }) }
 }
 
 @Composable
-private fun StoreCard(store: StoreId, locations: List<Location>, onOpen: () -> Unit) {
+private fun StoreCard(store: StoreId, locations: List<Location>, onOpen: () -> Unit, onSetup: (Location) -> Unit) {
     var newName by remember { mutableStateOf("") }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp)) {
@@ -105,9 +111,19 @@ private fun StoreCard(store: StoreId, locations: List<Location>, onOpen: () -> U
                             })
                         }
                     })
-                    Text(loc.name + if (loc.primary) "  (main)" else "", modifier = Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) {
+                        Text(loc.name + if (loc.primary) "  (main)" else "")
+                        Text(
+                            if (loc.isSetUp) "Set up ✓ ${ago(loc.setupAt)}" else "Not set up — uses whatever store the site has picked",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (store != StoreId.COSTCO) {
+                        TextButton(onClick = { onSetup(loc) }) { Text(if (loc.isSetUp) "Redo" else "Set up") }
+                    }
                     IconButton(onClick = {
                         Repo.update { s -> s.copy(locations = s.locations.filterNot { it.id == loc.id }) }
+                        Repo.expandLocations()
                     }) { Icon(Icons.Filled.Delete, contentDescription = "Remove") }
                 }
             }
@@ -131,21 +147,38 @@ private fun StoreCard(store: StoreId, locations: List<Location>, onOpen: () -> U
     }
 }
 
-/** A full-screen browser for signing in and picking your store. Shares cookies with the price checker. */
+/**
+ * A full-screen browser for signing in and picking your store. Shares cookies with the price checker.
+ * With a location: you pick that store on the site, tap Save, and the app remembers it for that location.
+ */
 @Composable
-fun SiteDialog(store: StoreId, onClose: () -> Unit) {
+fun SiteDialog(store: StoreId, location: Location?, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding()) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
-                    Text("${store.label} — sign in & pick your store", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (location != null) "Pick the ${location.name} ${store.label} on the site, then tap Save"
+                        else "${store.label} — sign in & pick your store",
+                        modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
+                    )
                     TextButton(onClick = {
                         CookieManager.getInstance().flush()
+                        if (location != null) {
+                            val snap = Checker.captureCookies(store)
+                            Repo.update { s ->
+                                s.copy(locations = s.locations.map {
+                                    if (it.id == location.id) it.copy(cookies = snap, setupAt = System.currentTimeMillis()) else it
+                                })
+                            }
+                            Repo.expandLocations()
+                        }
                         onClose()
-                    }) { Text("Done") }
+                    }) { Text(if (location != null) "Save" else "Done") }
                 }
                 AndroidView(
                     factory = { c ->
+                        location?.cookies?.let { Checker.applyCookies(store, it) }
                         WebView(c).apply {
                             PageLoader.configure(this)
                             settings.loadsImagesAutomatically = true
@@ -165,7 +198,7 @@ fun SiteDialog(store: StoreId, onClose: () -> Unit) {
 private val testLinks = listOf(
     "Walmart Coke 24pk" to "https://www.walmart.com/ip/10535216",
     "Target Coke 24pk" to "https://www.target.com/p/-/A-13219265",
-    "Costco diapers" to "https://www.costco.com/p/-/4201002177",
+    "Costco Huggies" to "https://www.costco.com/p/-/1914462",
     "Meijer search" to "https://www.meijer.com/shopping/search.html?text=coca%20cola%2024%20pack",
     "Chief site" to "https://www.chiefmarkets.com/",
 )
@@ -177,6 +210,7 @@ fun TestScreen(onAdd: (String) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var url by remember { mutableStateOf("") }
+    var size by remember { mutableStateOf("") }
     var running by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf<PageResult?>(null) }
     var ex by remember { mutableStateOf<Extracted?>(null) }
@@ -191,13 +225,17 @@ fun TestScreen(onAdd: (String) -> Unit) {
                 value = url, onValueChange = { url = it }, label = { Text("Product link") },
                 modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             )
+            OutlinedTextField(
+                value = size, onValueChange = { size = it }, label = { Text("Size (optional, e.g. Size 5)") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+            )
             Row {
                 Button(enabled = !running && url.startsWith("http"), onClick = {
                     running = true; page = null; ex = null
                     scope.launch {
                         val p = PageLoader(ctx).load(url.trim())
                         page = p
-                        ex = if (p.error == null) Extractor.extract(StoreId.fromUrl(url), p) else null
+                        ex = if (p.error == null) Extractor.extract(StoreId.fromUrl(url), p, size.trim().ifBlank { null }) else null
                         running = false
                     }
                 }) { Text(if (running) "Loading (up to 30s)…" else "Run test") }
@@ -215,6 +253,7 @@ fun TestScreen(onAdd: (String) -> Unit) {
                         ex?.let { e ->
                             Text("Product: ${e.title}", fontWeight = FontWeight.SemiBold)
                             Text("Price: ${money(e.priceCents)}   Regular: ${money(e.regularCents)}")
+                            Text("Price from: ${e.priceSource ?: "not found"}")
                             Text("On sale: ${if (e.onSale) "YES — ${e.saleText}" else "no"}" + (e.saleEnds?.let { " · ends $it" } ?: ""))
                             val unit = e.units?.let { u -> e.priceCents?.let { perUnit(it.toDouble() / u) } }
                             Text("Count: ${e.units ?: "unknown"}" + (unit?.let { " · $it each" } ?: ""))

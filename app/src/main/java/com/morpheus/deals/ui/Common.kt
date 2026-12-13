@@ -41,6 +41,10 @@ fun ScreenHeader(title: String, subtitle: String? = null) {
     }
 }
 
+/** "Walmart – Napoleon" or just "Costco". */
+fun storeLabel(p: com.morpheus.deals.data.TrackedProduct): String =
+    p.store.label + (com.morpheus.deals.data.Repo.locationName(p.locationId)?.let { " – $it" } ?: "")
+
 fun money(cents: Int?): String = cents?.let { "$" + "%.2f".format(it / 100.0) } ?: "—"
 
 fun perUnit(cents: Double): String =

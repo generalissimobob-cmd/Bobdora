@@ -15,7 +15,8 @@ object JsonCodec {
             JSONObject()
                 .put("updateUrl", s.settings.updateUrl)
                 .put("checkHour", s.settings.checkHour)
-                .put("lastFullCheck", s.settings.lastFullCheck),
+                .put("lastFullCheck", s.settings.lastFullCheck)
+                .put("seedVersion", s.settings.seedVersion),
         )
     }.toString()
 
@@ -31,6 +32,7 @@ object JsonCodec {
                 updateUrl = st.optString("updateUrl", ""),
                 checkHour = st.optInt("checkHour", 7),
                 lastFullCheck = st.optLong("lastFullCheck", 0),
+                seedVersion = st.optInt("seedVersion", 0),
             ),
         )
     }
@@ -47,7 +49,10 @@ object JsonCodec {
         put("id", p.id)
         put("store", p.store.name)
         put("url", p.url)
+        putOpt("variant", p.variant)
+        putOpt("locationId", p.locationId)
         put("title", p.title)
+        putOpt("priceSource", p.priceSource)
         putOpt("priceCents", p.priceCents)
         putOpt("regularCents", p.regularCents)
         putOpt("parsedUnits", p.parsedUnits)
@@ -66,6 +71,7 @@ object JsonCodec {
 
     private fun location(l: Location) = JSONObject()
         .put("id", l.id).put("store", l.store.name).put("name", l.name).put("primary", l.primary)
+        .putOpt("cookies", l.cookies).put("setupAt", l.setupAt)
 
     private fun readItem(o: JSONObject) = Item(
         id = o.optString("id", newId()),
@@ -86,7 +92,10 @@ object JsonCodec {
             id = o.optString("id", newId()),
             store = runCatching { StoreId.valueOf(o.optString("store")) }.getOrDefault(StoreId.OTHER),
             url = o.optString("url"),
+            variant = o.str("variant"),
+            locationId = o.str("locationId"),
             title = o.optString("title", ""),
+            priceSource = o.str("priceSource"),
             priceCents = o.int("priceCents"),
             regularCents = o.int("regularCents"),
             parsedUnits = o.int("parsedUnits"),
@@ -107,6 +116,8 @@ object JsonCodec {
         store = runCatching { StoreId.valueOf(o.optString("store")) }.getOrDefault(StoreId.OTHER),
         name = o.optString("name"),
         primary = o.optBoolean("primary", false),
+        cookies = o.str("cookies"),
+        setupAt = o.optLong("setupAt", 0),
     )
 
     private fun JSONArray?.objects(): List<JSONObject> {

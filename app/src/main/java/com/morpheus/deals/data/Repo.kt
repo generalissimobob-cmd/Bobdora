@@ -18,10 +18,67 @@ object Repo {
             if (file != null) return
             val f = File(ctx.applicationContext.filesDir, "deals.json")
             file = f
-            _state.value = runCatching {
+            val loaded = runCatching {
                 if (f.exists()) JsonCodec.decode(f.readText()) else null
-            }.getOrNull() ?: AppState(locations = defaultLocations())
+            }.getOrNull() ?: AppState()
+            _state.value = loaded
         }
+        migrate()
+    }
+
+    private const val SEED_VERSION = 2
+
+    /** One-time setup: Napoleon/Defiance locations and the starter items (Huggies 4 & 5, Coke, Mountain Dew). */
+    private fun migrate() {
+        if (state.value.settings.seedVersion >= SEED_VERSION) return
+        update { s ->
+            val starters = starterItems().filter { st -> s.items.none { it.name.equals(st.name, ignoreCase = true) } }
+            s.copy(
+                locations = defaultLocations(),
+                items = s.items.map { it.copy(products = it.products.map { p -> p.copy(locationId = null) }) } + starters,
+                settings = s.settings.copy(seedVersion = SEED_VERSION),
+            )
+        }
+    }
+
+    fun locationName(id: String?): String? = id?.let { lid -> state.value.locations.firstOrNull { it.id == lid }?.name }
+
+    /**
+     * Makes one row per set-up location: if Walmart Napoleon and Walmart Defiance are both set up,
+     * every Walmart product gets a Napoleon row and a Defiance row so they compare side by side.
+     */
+    fun expandLocations() = update { s ->
+        val setUp = s.locations.filter { it.isSetUp }
+        val validIds = s.locations.map { it.id }.toSet()
+        s.copy(items = s.items.map { item ->
+            val out = mutableListOf<TrackedProduct>()
+            val byKey = item.products
+                .map { if (it.locationId != null && it.locationId !in validIds) it.copy(locationId = null) else it }
+                .groupBy { Triple(it.store, it.url, it.variant) }
+            for ((key, rows) in byKey) {
+                val locs = setUp.filter { it.store == key.first }
+                if (locs.isEmpty()) { out += rows; continue }
+                val pool = rows.toMutableList()
+                for (loc in locs) {
+                    val have = pool.firstOrNull { it.locationId == loc.id }
+                        ?: pool.firstOrNull { it.locationId == null }?.copy(locationId = loc.id)
+                    if (have != null) {
+                        pool.removeAll { it.id == have.id }
+                        out += have
+                    } else {
+                        val base = rows.first()
+                        out += base.copy(
+                            id = newId(), locationId = loc.id, priceCents = null, regularCents = null,
+                            onSale = false, saleText = null, saleEnds = null, lastChecked = 0, error = null,
+                            notifiedKey = null, history = emptyList(), priceSource = null,
+                        )
+                    }
+                }
+                // Rows for locations that were removed: keep any still pointing at a real location.
+                out += pool.filter { it.locationId != null }
+            }
+            item.copy(products = out)
+        })
     }
 
     fun update(change: (AppState) -> AppState) {

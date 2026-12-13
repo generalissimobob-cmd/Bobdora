@@ -59,6 +59,7 @@ fun ItemDetailScreen(itemId: String, onBack: () -> Unit) {
 
     var renaming by remember { mutableStateOf(false) }
     var unitsFor by remember { mutableStateOf<TrackedProduct?>(null) }
+    var sizeFor by remember { mutableStateOf<TrackedProduct?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var query by remember(itemId) { mutableStateOf(StoreSearch.queryFrom(itm.best?.title ?: itm.products.firstOrNull()?.title ?: itm.name)) }
     val results = remember(itemId) { mutableStateMapOf<StoreId, Result<List<Candidate>>>() }
@@ -85,6 +86,7 @@ fun ItemDetailScreen(itemId: String, onBack: () -> Unit) {
                 onRefresh = { Checker.startRefresh(ctx, itm.id, p.id) },
                 onOpen = { openUrl(ctx, p.url) },
                 onUnits = { unitsFor = p },
+                onSize = { sizeFor = p },
                 onRemove = { Repo.removeProduct(itm.id, p.id) },
             )
         }
@@ -132,7 +134,7 @@ fun ItemDetailScreen(itemId: String, onBack: () -> Unit) {
                                         TextButton(enabled = !already, onClick = {
                                             val np = TrackedProduct(store = c.store, url = c.url, title = c.title, parsedUnits = Units.parse(c.title))
                                             Repo.addProduct(itm.id, np)
-                                            Checker.startRefresh(ctx, itm.id, np.id)
+                                            Checker.startRefreshAllFor(ctx, itm.id, np.url)
                                         }) { Text(if (already) "Tracking" else "✓ Same item — track it") }
                                         TextButton(onClick = { openUrl(ctx, c.url) }) { Text("View") }
                                     }
@@ -198,6 +200,32 @@ fun ItemDetailScreen(itemId: String, onBack: () -> Unit) {
         )
     }
 
+    sizeFor?.let { p ->
+        var text by remember(p.id) { mutableStateOf(p.variant ?: "") }
+        AlertDialog(
+            onDismissRequest = { sizeFor = null },
+            title = { Text("Size / option") },
+            text = {
+                Column {
+                    Text("For pages that list several sizes. The app reads only this size's price.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("e.g. Size 5 (blank = none)") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val v = text.trim().ifBlank { null }
+                    // Apply to every location row of this same page.
+                    Repo.updateItem(itm.id) { cur ->
+                        cur.copy(products = cur.products.map { if (it.url == p.url && it.variant == p.variant) it.copy(variant = v, parsedUnits = null) else it })
+                    }
+                    sizeFor = null
+                    Checker.startRefreshAllFor(ctx, itm.id, p.url)
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { sizeFor = null }) { Text("Cancel") } },
+        )
+    }
+
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -228,21 +256,23 @@ private fun TargetField(item: Item) {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProductCard(
     item: Item, p: TrackedProduct, best: Boolean, busy: Boolean,
-    onRefresh: () -> Unit, onOpen: () -> Unit, onUnits: () -> Unit, onRemove: () -> Unit,
+    onRefresh: () -> Unit, onOpen: () -> Unit, onUnits: () -> Unit, onSize: () -> Unit, onRemove: () -> Unit,
 ) {
     val colors = if (best) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else CardDefaults.cardColors()
     Card(Modifier.fillMaxWidth(), colors = colors) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(p.store.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(storeLabel(p), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 SpacerW(8)
                 if (best) Pill("BEST DEAL")
                 if (p.isDeal || item.hitsTarget(p)) Pill("ON SALE")
             }
             if (p.title.isNotBlank()) Text(p.title, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+            p.variant?.let { Text("Size: $it", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(money(p.priceCents), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 p.regularCents?.let {
@@ -261,11 +291,13 @@ private fun ProductCard(
             p.dealLabel?.let { Text(it, fontWeight = FontWeight.SemiBold) }
             p.saleEnds?.let { Text("Ends $it", style = MaterialTheme.typography.bodySmall) }
             p.usualCents?.let { Text("Usual price: ${money(it)}", style = MaterialTheme.typography.bodySmall) }
+            p.priceSource?.let { Text("Price from: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             p.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            Row {
+            FlowRow {
                 TextButton(onClick = onRefresh, enabled = !busy) { Text(if (busy) "Checking…" else "Refresh") }
                 TextButton(onClick = onOpen) { Text("Open") }
                 TextButton(onClick = onUnits) { Text("Count") }
+                TextButton(onClick = onSize) { Text("Size") }
                 TextButton(onClick = onRemove) { Text("Remove") }
             }
         }
