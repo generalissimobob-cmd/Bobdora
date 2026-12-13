@@ -112,7 +112,13 @@ object Repo {
     fun removeItem(itemId: String) = update { s -> s.copy(items = s.items.filterNot { it.id == itemId }) }
 
     fun addProduct(itemId: String, product: TrackedProduct) =
-        updateItem(itemId) { it.copy(products = it.products + product) }
+        updateItem(itemId) {
+            it.copy(
+                products = it.products + product,
+                pending = it.pending.filterNot { p -> p.store == product.store },
+                storeNotes = it.storeNotes - product.store,
+            )
+        }
 
     fun removeProduct(itemId: String, productId: String) =
         updateItem(itemId) { it.copy(products = it.products.filterNot { p -> p.id == productId }) }

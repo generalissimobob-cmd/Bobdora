@@ -65,6 +65,25 @@ object Checker {
 
     const val NEW_ITEM = "New item"
 
+    /** Refreshes every row of an item, then searches any stores it isn't at yet. */
+    fun startRefreshItem(context: Context, itemId: String) {
+        val app = context.applicationContext
+        Repo.expandLocations()
+        val item = Repo.item(itemId) ?: return
+        scope.launch {
+            item.products.forEach { p ->
+                busy.value = busy.value + p.id
+                try {
+                    refreshProduct(app, itemId, p.id)
+                } finally {
+                    busy.value = busy.value - p.id
+                }
+            }
+            alertNewDeals(app)
+            AutoFinder.start(app, itemId)
+        }
+    }
+
     /** After adding a product: make its per-location rows, then check them all. */
     fun startRefreshAllFor(context: Context, itemId: String, url: String, nameNewItem: Boolean = false) {
         Repo.expandLocations()
@@ -161,6 +180,11 @@ object Checker {
                 refreshProduct(context, item.id, p.id)
                 checked++
             }
+        }
+        // Look for items at stores you haven't found them at yet (weekly).
+        Repo.state.value.items.filter { AutoFinder.isStale(it.lastAutoSearch) }.forEach {
+            if (status.value != null) status.value = "Searching stores for ${it.name}…"
+            AutoFinder.run(context, it.id)
         }
         Repo.updateSettings { it.copy(lastFullCheck = System.currentTimeMillis()) }
         alertNewDeals(context)

@@ -54,7 +54,7 @@ object StoreSearch {
             val units = Units.parse(t)
             if (units != null && units == sourceUnits) score += 4
             Candidate(store, t, u, score)
-        }.filter { it.score > 0 }.sortedByDescending { it.score }.take(6)
+        }.filter { it.score > 0 }.sortedByDescending { it.score }.take(10)
         return Result.success(ranked)
     }
 

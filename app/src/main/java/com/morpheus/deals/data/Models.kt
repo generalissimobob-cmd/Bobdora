@@ -96,6 +96,15 @@ data class TrackedProduct(
         }
 }
 
+/** A product the automatic store search found but isn't sure about. One tap to confirm or dismiss. */
+data class PendingMatch(
+    val id: String = newId(),
+    val store: StoreId,
+    val title: String,
+    val url: String,
+    val score: Double,
+)
+
 /** Something you buy, e.g. "Coke 12 oz cans", tracked at one or more stores. */
 data class Item(
     val id: String = newId(),
@@ -103,10 +112,25 @@ data class Item(
     val unitLabel: String = "unit",
     val targetUnitCents: Double? = null,
     val products: List<TrackedProduct> = emptyList(),
+    val pending: List<PendingMatch> = emptyList(),
+    /** Per-store notes from the automatic search, e.g. "Not found at Meijer". */
+    val storeNotes: Map<StoreId, String> = emptyMap(),
+    val lastAutoSearch: Long = 0,
 ) {
     /** Lowest price per unit across every store and pack size. */
     val best: TrackedProduct?
         get() = products.filter { it.unitCents != null && it.error == null }.minByOrNull { it.unitCents!! }
+
+    /** Lowest shelf price, for when pack counts aren't known yet. */
+    val cheapest: TrackedProduct?
+        get() = products.filter { it.priceCents != null && it.error == null }.minByOrNull { it.priceCents!! }
+
+    /** What to headline: best per unit, else cheapest price. */
+    val headline: TrackedProduct? get() = best ?: cheapest
+
+    /** Highest price per unit, for "you save" comparisons. */
+    val worst: TrackedProduct?
+        get() = products.filter { it.unitCents != null && it.error == null }.maxByOrNull { it.unitCents!! }
 
     fun hitsTarget(p: TrackedProduct): Boolean {
         val t = targetUnitCents ?: return false

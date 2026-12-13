@@ -6,19 +6,38 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.LocalOffer
-import androidx.compose.material.icons.filled.Science
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,20 +45,85 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.morpheus.deals.data.Repo
+import com.morpheus.deals.work.AutoFinder
 
 enum class Tab(val label: String, val icon: ImageVector) {
     DEALS("Deals", Icons.Filled.LocalOffer),
-    ITEMS("My Items", Icons.Filled.Checklist),
+    LIST("List", Icons.Filled.Checklist),
     STORES("Stores", Icons.Filled.Storefront),
-    TEST("Test", Icons.Filled.Science),
-    SETTINGS("Settings", Icons.Filled.Settings),
+    MORE("More", Icons.Filled.MoreHoriz),
+}
+
+/** Aurora background + content + floating glass nav. Used by the app and by the screenshot tests. */
+@Composable
+fun AppFrame(tab: Tab, onTab: (Tab) -> Unit, content: @Composable (PaddingValues) -> Unit) {
+    Box(Modifier.fillMaxSize().background(Palette.Void)) {
+        AuroraBackground()
+        val insets = WindowInsets.systemBars.asPaddingValues()
+        content(PaddingValues(top = insets.calculateTopPadding() + 10.dp, bottom = insets.calculateBottomPadding() + 112.dp))
+        GlassNavBar(
+            tab, onTab,
+            Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+        )
+    }
+}
+
+@Composable
+fun GlassNavBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(74.dp)
+            .glass(RoundedCornerShape(30.dp), glow = Palette.Violet, elevation = 28.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Tab.entries.forEach { t ->
+            val on = t == selected
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(t) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .then(
+                            if (on) Modifier
+                                .shadow(16.dp, CircleShape, clip = false, ambientColor = Palette.Gold, spotColor = Palette.Gold)
+                                .background(Brush.radialGradient(listOf(Palette.Gold.copy(alpha = 0.35f), Color.Transparent)), CircleShape)
+                            else Modifier,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(t.icon, contentDescription = t.label, tint = if (on) Palette.GoldHi else Palette.Faint, modifier = Modifier.size(23.dp))
+                }
+                Text(
+                    t.label,
+                    style = Type.small.copy(fontWeight = if (on) FontWeight.Bold else FontWeight.Medium),
+                    color = if (on) Palette.Gold else Palette.Faint,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -55,34 +139,28 @@ fun AppRoot(shared: MutableState<String?>, openItem: MutableState<String?>) {
         ) {
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        // First launch of this version: go find every item at every store.
+        if (Look.live) {
+            Repo.state.value.items.filter { it.lastAutoSearch == 0L }.forEach { AutoFinder.start(ctx, it.id) }
+        }
     }
 
     BackHandler(enabled = openItem.value != null) { openItem.value = null }
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                Tab.entries.forEach { t ->
-                    NavigationBarItem(
-                        selected = tab == t && openItem.value == null,
-                        onClick = { openItem.value = null; tab = t },
-                        icon = { Icon(t.icon, contentDescription = t.label) },
-                        label = { Text(t.label, maxLines = 1) },
-                    )
-                }
-            }
-        },
-    ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
-            val itemId = openItem.value
-            if (itemId != null && state.items.any { it.id == itemId }) {
-                ItemDetailScreen(itemId = itemId, onBack = { openItem.value = null })
-            } else when (tab) {
-                Tab.DEALS -> DealsScreen(state, onOpen = { openItem.value = it })
-                Tab.ITEMS -> ItemsScreen(state, onOpen = { openItem.value = it }, onAddLink = { shared.value = it })
-                Tab.STORES -> StoresScreen(state)
-                Tab.TEST -> TestScreen(onAdd = { shared.value = it })
-                Tab.SETTINGS -> SettingsScreen(state)
+    val itemId = openItem.value?.takeIf { id -> state.items.any { it.id == id } }
+    AppFrame(tab, onTab = { openItem.value = null; tab = it }) { pad ->
+        AnimatedContent(
+            targetState = itemId?.let { "item:$it" } ?: tab.name,
+            transitionSpec = { (fadeIn(tween(260)) + scaleIn(tween(260), initialScale = 0.97f)) togetherWith fadeOut(tween(140)) },
+            label = "screen",
+        ) { key ->
+            if (key.startsWith("item:")) {
+                ItemScreen(state, key.removePrefix("item:"), pad, onBack = { openItem.value = null })
+            } else when (Tab.valueOf(key)) {
+                Tab.DEALS -> DealsScreen(state, pad, onOpen = { openItem.value = it })
+                Tab.LIST -> ListScreen(state, pad, onOpen = { openItem.value = it }, onAddLink = { shared.value = it })
+                Tab.STORES -> StoresScreen(state, pad)
+                Tab.MORE -> MoreScreen(state, pad, onTrack = { shared.value = it })
             }
         }
     }

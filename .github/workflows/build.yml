@@ -17,6 +17,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build APK
         run: chmod +x gradlew && ./gradlew assembleDebug --stacktrace
+      - name: Render screenshots
+        continue-on-error: true
+        run: |
+          ./gradlew testDebugUnitTest --tests 'com.morpheus.deals.ScreensTest' --stacktrace > /tmp/screens.log 2>&1 || echo "SCREENSHOT STEP FAILED" >> /tmp/screens.log
+          tail -n 80 /tmp/screens.log
       - uses: actions/upload-artifact@v4
         with:
           name: morpheus-deals-apk
@@ -29,7 +34,10 @@ jobs:
           gh release create "build-${{ github.run_number }}" Morpheus-Deals.apk \
             --title "Morpheus Deals test build ${{ github.run_number }}" \
             --notes "Tap Morpheus-Deals.apk to download and install." --target "${{ github.sha }}"
-          mkdir /tmp/out && cp Morpheus-Deals.apk /tmp/out/ && cd /tmp/out
+          mkdir /tmp/out && cp Morpheus-Deals.apk /tmp/out/
+          mkdir -p /tmp/out/screens && cp app/build/screens/*.png /tmp/out/screens/ 2>/dev/null || true
+          cp /tmp/screens.log /tmp/out/ 2>/dev/null || true
+          cd /tmp/out
           git init -q && git checkout -q -b apk-out && git add .
           git -c user.name=ci -c user.email=ci@local commit -qm "APK build ${{ github.run_number }}"
           git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" apk-out

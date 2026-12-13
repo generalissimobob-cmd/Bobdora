@@ -43,6 +43,13 @@ object JsonCodec {
         put("unitLabel", i.unitLabel)
         putOpt("targetUnitCents", i.targetUnitCents)
         put("products", JSONArray().apply { i.products.forEach { put(product(it)) } })
+        put("pending", JSONArray().apply {
+            i.pending.forEach {
+                put(JSONObject().put("id", it.id).put("store", it.store.name).put("title", it.title).put("url", it.url).put("score", it.score))
+            }
+        })
+        put("storeNotes", JSONObject().apply { i.storeNotes.forEach { (k, v) -> put(k.name, v) } })
+        put("lastAutoSearch", i.lastAutoSearch)
     }
 
     private fun product(p: TrackedProduct) = JSONObject().apply {
@@ -79,6 +86,16 @@ object JsonCodec {
         unitLabel = o.optString("unitLabel", "unit"),
         targetUnitCents = o.dbl("targetUnitCents"),
         products = o.optJSONArray("products").objects().map(::readProduct),
+        pending = o.optJSONArray("pending").objects().mapNotNull { m ->
+            val store = runCatching { StoreId.valueOf(m.optString("store")) }.getOrNull() ?: return@mapNotNull null
+            PendingMatch(m.optString("id", newId()), store, m.optString("title"), m.optString("url"), m.optDouble("score", 0.0))
+        },
+        storeNotes = o.optJSONObject("storeNotes")?.let { n ->
+            n.keys().asSequence().mapNotNull { k ->
+                runCatching { StoreId.valueOf(k) }.getOrNull()?.let { it to n.optString(k) }
+            }.toMap()
+        } ?: emptyMap(),
+        lastAutoSearch = o.optLong("lastAutoSearch", 0),
     )
 
     private fun readProduct(o: JSONObject): TrackedProduct {

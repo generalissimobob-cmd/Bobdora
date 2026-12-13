@@ -157,7 +157,8 @@ object Extractor {
             onSale = onSale,
             saleText = saleText,
             saleEnds = if (onSale) ends else null,
-            units = variantUnits(page.text, v) ?: if (v == null) Units.parse(title) else null,
+            units = variantUnits(page.text, v)
+                ?: if (v == null) (Units.parse(title) ?: Units.fromText(window) ?: Units.fromText(page.text.take(20000))) else null,
             upc = upc,
             debug = dbg + "Price source: ${source ?: "none"}",
             window = window.take(1500),
@@ -234,6 +235,20 @@ object Units {
     private val countRx = Regex("""(?i)(\d{1,4})\s*[- ]?\s*(?:count|ct\b|pack\b|pk\b|cans\b|bottles\b|diapers\b|rolls\b|pods\b|wipes\b|bags\b)""")
     private val timesRx = Regex("""(?i)\b(\d{1,3})\s*[x×]\s*\d""")
     private val packOfRx = Regex("""(?i)pack\s+of\s+(\d{1,3})""")
+
+    private val textRx = listOf(
+        Regex("""(?i)count\s+per\s+pack\s*:?\s*(\d{1,4})"""),
+        Regex("""(?i)case\s+count\s*:?\s*(\d{1,4})"""),
+        Regex("""(?i)package\s+quantity(?:\s*\(count\))?\s*:?\s*(\d{1,4})"""),
+        Regex("""(?i)\bquantity\s*:?\s*(\d{1,4})\s*(?:can|count|ct|bottle|diaper|roll|pod|wipe)"""),
+        Regex("""(?i)(\d{1,4})\s+total\s+(?:cans|count|diapers|bottles|rolls|pods)"""),
+        Regex("""(?i)\bpack\s+size\s*:?\s*(\d{1,4})"""),
+    )
+
+    /** Counts printed in a product's details, e.g. "Count Per Pack: 24" or "Quantity35 Can(s)". */
+    fun fromText(text: String): Int? = textRx.firstNotNullOfOrNull { rx ->
+        rx.find(text)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 2..5000 }
+    }
 
     fun parse(title: String): Int? {
         val packOf = packOfRx.find(title)?.groupValues?.get(1)?.toIntOrNull()
