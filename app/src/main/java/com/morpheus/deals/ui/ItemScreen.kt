@@ -231,8 +231,16 @@ fun ItemScreen(state: AppState, itemId: String, pad: PaddingValues, onBack: () -
 @Composable
 private fun HeroCard(item: Item, best: TrackedProduct?, worstUnit: Double?) {
     val headline = best ?: item.cheapest
+    val incomplete = item.products.any { it.priceCents != null && it.unitCount == null && it.error == null }
     GlassCard(glow = Palette.Teal, elevation = 30.dp, modifier = Modifier.shine(), padding = PaddingValues(22.dp)) {
-        Text(if (best != null) "BEST DEAL RIGHT NOW" else "LOWEST PRICE RIGHT NOW", style = Type.label, color = Palette.Teal)
+        Text(
+            when {
+                incomplete -> "BEST SO FAR · NOT EVERY STORE COMPARED"
+                best != null -> "BEST DEAL RIGHT NOW"
+                else -> "LOWEST PRICE RIGHT NOW"
+            },
+            style = Type.label, color = if (incomplete) Palette.GoldHi else Palette.Teal,
+        )
         Spacer(Modifier.height(6.dp))
         if (headline == null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -312,7 +320,11 @@ private fun StoreRow(
                     StoreDot(p.store, 14.dp)
                     Spacer(Modifier.width(9.dp))
                     Text(storeLabel(p), style = Type.title.copy(fontSize = Type.body.fontSize), color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (isBest) { Spacer(Modifier.width(8.dp)); Pill("Best", TealBrush, textColor = Color(0xFF00281F)) }
+                    if (isBest) {
+                        Spacer(Modifier.width(8.dp))
+                        val incomplete = item.products.any { it.priceCents != null && it.unitCount == null && it.error == null }
+                        Pill(if (incomplete) "So far" else "Best", TealBrush, textColor = Color(0xFF00281F))
+                    }
                     else if (p.isDeal) { Spacer(Modifier.width(8.dp)); Pill("Sale", RoseBrush, textColor = Color.White) }
                 }
                 if (p.title.isNotBlank()) {
@@ -408,7 +420,7 @@ private fun PackCountPrompt(item: Item, p: TrackedProduct) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = text, onValueChange = { text = it.filter(Char::isDigit).take(4) },
-                placeholder = { Text("180") }, singleLine = true,
+                placeholder = { Text("Count on the box") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.weight(1f),
             )
